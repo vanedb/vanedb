@@ -130,7 +130,7 @@ jobs:
           pattern: capi-native-*
           path: target/c-artifacts
           merge-multiple: true
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: 'v3.1.3'
       - name: Enforce the exact five-platform inventory and sign every payload
@@ -168,7 +168,7 @@ jobs:
         with:
           name: capi-signed-release
           path: target/c-release
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: 'v3.1.3'
       - name: Verify retained bytes, upload without replacement, then verify downloaded assets
