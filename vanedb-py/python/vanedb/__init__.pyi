@@ -7,7 +7,7 @@ the runtime module, because a stub that drifts is worse than no stub.
 
 import enum
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any, TypeAlias
 
 __version__: str
@@ -94,6 +94,20 @@ class Metric(enum.IntEnum):
     L2 = 0
     COSINE = 1
     DOT = 2
+
+class SearchResults:
+    """Hits from `ApproxIndex.search`, nearest first.
+
+    Compares equal to the previous `list[tuple[int, float]]` return.
+    `beam_capped` is true when a filtered search returned fewer than `k`
+    hits even though the filter matches at least `k` live ids.
+    """
+
+    beam_capped: bool
+    def __len__(self) -> int: ...
+    def __getitem__(self, index: int) -> tuple[int, float]: ...
+    def __iter__(self) -> Iterator[tuple[int, float]]: ...
+    def __eq__(self, other: object) -> bool: ...
 
 class FlatIndex:
     """Exact k-NN by brute-force scan. Thread-safe."""
@@ -187,7 +201,7 @@ class ApproxIndex:
         filter: FilterCallable | None = ...,
         allow_ids: IdsLike | None = ...,
         deny_ids: IdsLike | None = ...,
-    ) -> list[tuple[int, float]]: ...
+    ) -> SearchResults: ...
     def save(self, path: PathLike) -> None: ...
     @staticmethod
     def load(path: PathLike) -> ApproxIndex:

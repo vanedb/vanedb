@@ -10,7 +10,7 @@ use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyDict, PyTuple, PyType};
 use pyo3::Borrowed;
 
-use ::vanedb::approx::{ApproxIndex, Filter, SearchParams};
+use ::vanedb::approx::{ApproxIndex, Filter, FilteredSearch, SearchParams};
 use ::vanedb::distance::Metric;
 use ::vanedb::flat::{FlatIndex, SearchResult};
 use ::vanedb::VaneError;
@@ -508,6 +508,104 @@ fn extract_py_filter<'a>(
     Ok(PyFilterHolder::None)
 }
 
+/// Search hits plus whether a filtered graph beam stopped short of `k`.
+///
+/// Behaves as the previous `list[tuple[int, float]]` return (`len`, indexing,
+/// iteration, equality with a list) and adds [`beam_capped`](Self::beam_capped).
+#[pyclass(module = "vanedb", name = "SearchResults")]
+struct PySearchResults {
+    hits: Vec<(u64, f32)>,
+    beam_capped: bool,
+}
+
+#[pymethods]
+impl PySearchResults {
+    /// `true` when a filtered `ApproxIndex` search returned fewer than `k`
+    /// hits even though the filter matches at least `k` live ids.
+    #[getter]
+    fn beam_capped(&self) -> bool {
+        self.beam_capped
+    }
+
+    fn __len__(&self) -> usize {
+        self.hits.len()
+    }
+
+    fn __getitem__(&self, index: isize) -> PyResult<(u64, f32)> {
+        let len = self.hits.len() as isize;
+        let idx = if index < 0 { index + len } else { index };
+        if idx < 0 || idx >= len {
+            return Err(pyo3::exceptions::PyIndexError::new_err(
+                "SearchResults index out of range",
+            ));
+        }
+        Ok(self.hits[idx as usize])
+    }
+
+    fn __iter__(slf: PyRef<'_, Self>) -> PySearchResultsIter {
+        PySearchResultsIter {
+            hits: slf.hits.clone(),
+            index: 0,
+        }
+    }
+
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> PyResult<bool> {
+        let Ok(seq) = other.try_iter() else {
+            return Ok(false);
+        };
+        let mut other_hits = Vec::new();
+        for item in seq {
+            let item = item?;
+            let Ok((id, distance)) = item.extract::<(u64, f32)>() else {
+                return Ok(false);
+            };
+            other_hits.push((id, distance));
+        }
+        Ok(self.hits == other_hits)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "SearchResults({:?}, beam_capped={})",
+            self.hits, self.beam_capped
+        )
+    }
+}
+
+#[pyclass]
+struct PySearchResultsIter {
+    hits: Vec<(u64, f32)>,
+    index: usize,
+}
+
+#[pymethods]
+impl PySearchResultsIter {
+    fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    fn __next__(mut slf: PyRefMut<'_, Self>) -> Option<(u64, f32)> {
+        let hit = slf.hits.get(slf.index).copied();
+        if hit.is_some() {
+            slf.index += 1;
+        }
+        hit
+    }
+}
+
+impl From<FilteredSearch> for PySearchResults {
+    fn from(found: FilteredSearch) -> Self {
+        Self {
+            hits: found
+                .results
+                .into_iter()
+                .map(|r| (r.id, r.distance))
+                .collect(),
+            beam_capped: found.beam_capped,
+        }
+    }
+}
+
 fn run_search_with_filter<T>(
     py: Python<'_>,
     index: &T,
@@ -539,6 +637,36 @@ fn run_search_with_filter<T>(
         }
     };
     Ok(results.into_iter().map(|r| (r.id, r.distance)).collect())
+}
+
+fn run_approx_search<T>(
+    py: Python<'_>,
+    index: &T,
+    py_filter: &PyFilterHolder<'_>,
+    base_params: SearchParams<'_>,
+    search_fn: impl Fn(&SearchParams<'_>) -> ::vanedb::Result<FilteredSearch> + Send + Sync,
+) -> PyResult<FilteredSearch> {
+    reject_reentry(index)?;
+    match py_filter {
+        PyFilterHolder::None => py.detach(|| search_fn(&base_params)).map_err(to_pyerr),
+        PyFilterHolder::Allow(ids) => {
+            let params = base_params.clone().filter(Filter::Allow(ids));
+            py.detach(|| search_fn(&params)).map_err(to_pyerr)
+        }
+        PyFilterHolder::Deny(ids) => {
+            let params = base_params.clone().filter(Filter::Deny(ids));
+            py.detach(|| search_fn(&params)).map_err(to_pyerr)
+        }
+        PyFilterHolder::Predicate { predicate, error } => {
+            let params = base_params.filter(Filter::Predicate(predicate.as_ref()));
+            let _scope = PredicateScope::enter(index);
+            let result = py.detach(|| search_fn(&params));
+            if let Some(err) = error.lock().take() {
+                return Err(err);
+            }
+            result.map_err(to_pyerr)
+        }
+    }
 }
 
 fn check_batch_len(ids: &[u64], rows: usize) -> PyResult<()> {
@@ -866,7 +994,7 @@ impl PyIndex {
         filter: Option<&Bound<'_, PyAny>>,
         allow_ids: Option<&Bound<'_, PyAny>>,
         deny_ids: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Vec<(u64, f32)>> {
+    ) -> PyResult<PySearchResults> {
         let q = vec_f32(query)?;
         let ef = ef_search.map(one_usize).transpose()?;
         let max_ef = max_ef_search.map(one_usize).transpose()?;
@@ -880,9 +1008,10 @@ impl PyIndex {
             base_params = base_params.max_ef_search(m);
         }
 
-        run_search_with_filter(py, self, &py_filter, base_params, |p| {
-            self.inner.search_with(&q, k, p)
-        })
+        Ok(run_approx_search(py, self, &py_filter, base_params, |p| {
+            self.inner.search_filtered(&q, k, p)
+        })?
+        .into())
     }
 
     /// The vector stored under `id`, or `None` when no vector is stored under
@@ -1247,6 +1376,7 @@ fn vanedb(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // is what `__init__` star-imports, and it adds `Metric` itself.
     m.add_class::<PyStore>()?;
     m.add_class::<PyIndex>()?;
+    m.add_class::<PySearchResults>()?;
     m.add_class::<PyDiskStore>()?;
     m.add_class::<PyDiskStoreBuilder>()?;
     let classes = error_classes(m.py())?;
@@ -1254,6 +1384,7 @@ fn vanedb(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let mut exported = vec![
         "FlatIndex",
         "ApproxIndex",
+        "SearchResults",
         "DiskIndex",
         "DiskIndexBuilder",
         "VaneError",

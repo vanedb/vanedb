@@ -289,3 +289,46 @@ def test_non_boolean_synchronous_verdicts_remain_supported(index):
     import numpy as np
     assert len(index.search([0.], 4, filter=lambda _: np.bool_(True))) == 4
     assert index.search([0.], 4, filter=lambda _: 0) == []
+
+
+def _rng_stream(seed):
+    state = seed
+
+    def unit():
+        nonlocal state
+        state = (state + 0x9E3779B97F4A7C15) & 0xFFFFFFFFFFFFFFFF
+        z = state
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9 & 0xFFFFFFFFFFFFFFFF
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EB & 0xFFFFFFFFFFFFFFFF
+        return ((z ^ (z >> 31)) >> 40) / float(1 << 24)
+
+    return unit
+
+
+def test_approx_beam_capped_matches_the_pinned_l2_fixture():
+    n, dim, k, queries = 20_000, 32, 10, 200
+    unit = _rng_stream(42)
+    vectors = [[unit() for _ in range(dim)] for _ in range(n)]
+    index = vanedb.ApproxIndex(dim, vanedb.Metric.L2, n, 16, 200, 42)
+    index.add_batch(list(range(n)), vectors)
+    allowed = list(range(0, n, 500))
+    small = allowed[:5]
+    query_unit = _rng_stream(0xC0FFEE00D15EA5E5)
+    wide_short = 0
+    for _ in range(queries):
+        query = [query_unit() for _ in range(dim)]
+        found = index.search(query, k, allow_ids=allowed)
+        assert isinstance(found, vanedb.SearchResults)
+        if len(found) < k:
+            assert found.beam_capped is True
+        else:
+            assert found.beam_capped is False
+        few = index.search(query, k, allow_ids=small)
+        assert len(few) < k
+        assert few.beam_capped is False
+        filled = index.search(query, k, allow_ids=allowed, ef_search=500)
+        if len(filled) < k:
+            wide_short += 1
+        if len(filled) == k:
+            assert filled.beam_capped is False
+    assert wide_short == 0

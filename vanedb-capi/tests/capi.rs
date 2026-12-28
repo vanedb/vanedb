@@ -1020,6 +1020,118 @@ fn max_ef_search_reaches_the_filtered_search_and_zero_is_the_default() {
     }
 }
 
+fn splitmix_unit(state: &mut u64) -> f32 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    ((z ^ (z >> 31)) >> 40) as f32 / (1u64 << 24) as f32
+}
+
+#[test]
+fn filtered_search_ex2_reports_beam_capped_on_the_pinned_l2_fixture() {
+    const DIM: usize = 32;
+    const N: usize = 20_000;
+    const K: usize = 10;
+    let mut state = 42u64;
+    let rows: Vec<Vec<f32>> = (0..N)
+        .map(|_| (0..DIM).map(|_| splitmix_unit(&mut state)).collect())
+        .collect();
+    let allowed: Vec<u64> = (0..N as u64).step_by(500).collect();
+    let small: Vec<u64> = allowed.iter().copied().take(5).collect();
+
+    unsafe {
+        let index = vanedb_capi::vanedb_rs_index_new(DIM, 0, N, 16, 200, 42);
+        assert_ne!(index, 0);
+        for (id, vector) in rows.iter().enumerate() {
+            assert_eq!(
+                vanedb_capi::vanedb_rs_index_add(index, id as u64, vector.as_ptr()),
+                0
+            );
+        }
+
+        let mut query_state = 0xC0FF_EE00_D15E_A5E5u64;
+        let mut wide_short = 0usize;
+        for _ in 0..200 {
+            let query: Vec<f32> = (0..DIM).map(|_| splitmix_unit(&mut query_state)).collect();
+            let mut ids = [0u64; K];
+            let mut distances = [0.0f32; K];
+            let mut beam_capped = true;
+            let n = vanedb_capi::vanedb_rs_index_search_filtered_ex2(
+                index,
+                query.as_ptr(),
+                K,
+                0,
+                0,
+                None,
+                std::ptr::null_mut(),
+                allowed.as_ptr(),
+                allowed.len(),
+                std::ptr::null(),
+                0,
+                ids.as_mut_ptr(),
+                distances.as_mut_ptr(),
+                &mut beam_capped,
+            );
+            assert_eq!(
+                vanedb_capi::vanedb_rs_last_error(),
+                vanedb_capi::VANEDB_RS_OK
+            );
+            if n < K {
+                assert!(beam_capped);
+            } else {
+                assert!(!beam_capped);
+            }
+
+            beam_capped = true;
+            let n_small = vanedb_capi::vanedb_rs_index_search_filtered_ex2(
+                index,
+                query.as_ptr(),
+                K,
+                0,
+                0,
+                None,
+                std::ptr::null_mut(),
+                small.as_ptr(),
+                small.len(),
+                std::ptr::null(),
+                0,
+                ids.as_mut_ptr(),
+                distances.as_mut_ptr(),
+                &mut beam_capped,
+            );
+            assert!(n_small < K);
+            assert!(!beam_capped);
+
+            beam_capped = true;
+            let n_wide = vanedb_capi::vanedb_rs_index_search_filtered_ex2(
+                index,
+                query.as_ptr(),
+                K,
+                500,
+                0,
+                None,
+                std::ptr::null_mut(),
+                allowed.as_ptr(),
+                allowed.len(),
+                std::ptr::null(),
+                0,
+                ids.as_mut_ptr(),
+                distances.as_mut_ptr(),
+                &mut beam_capped,
+            );
+            if n_wide < K {
+                wide_short += 1;
+            }
+            if n_wide == K {
+                assert!(!beam_capped);
+            }
+        }
+        assert_eq!(wide_short, 0);
+        vanedb_capi::vanedb_rs_index_free(index);
+    }
+}
+
 /// Every status function returned a bare `1` for a duplicate id, a dimension
 /// mismatch, a corrupt file and an I/O failure alike, and searches returned `0`
 /// results for both "empty" and "your query had a NaN in it". A caller could

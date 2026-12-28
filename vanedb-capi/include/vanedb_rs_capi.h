@@ -485,6 +485,37 @@ uintptr_t vanedb_rs_index_search_filtered_ex(vanedb_rs_index h,
                                              float *out_dists);
 
 /**
+ * `vanedb_rs_index_search_filtered_ex` plus a `beam_capped` out-flag.
+ *
+ * `beam_capped` is set to `true` when a filtered search returned fewer than
+ * `k` hits even though the filter matches at least `k` live ids. Raise
+ * `ef_search` or `max_ef_search` in that case. Unfiltered calls, exact
+ * scans, and filters that match fewer than `k` ids write `false`.
+ *
+ * Every other argument, validation rule and failure code is exactly that of
+ * `vanedb_rs_index_search_filtered_ex`. On failure `beam_capped` is left
+ * untouched.
+ *
+ * # Safety
+ * As for `vanedb_rs_index_search_filtered_ex`. `beam_capped` must point to a
+ * writable `bool`.
+ */
+uintptr_t vanedb_rs_index_search_filtered_ex2(vanedb_rs_index h,
+                                              const float *q,
+                                              uintptr_t k,
+                                              uintptr_t ef_search,
+                                              uintptr_t max_ef_search,
+                                              vanedb_rs_filter_fn filter,
+                                              void *user_data,
+                                              const uint64_t *allow,
+                                              uintptr_t allow_len,
+                                              const uint64_t *deny,
+                                              uintptr_t deny_len,
+                                              uint64_t *out_ids,
+                                              float *out_dists,
+                                              bool *beam_capped);
+
+/**
  * # Safety
  * `path` must be a valid NUL-terminated C string.
  */

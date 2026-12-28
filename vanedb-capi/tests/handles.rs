@@ -169,6 +169,26 @@ fn probes() -> Vec<Probe> {
                 ds.as_mut_ptr(),
             ) == 0
         }),
+        probe!("index", vanedb_rs_index_search_filtered_ex2, |h| {
+            let (mut ids, mut ds) = ([0u64; 1], [0f32; 1]);
+            let mut beam_capped = false;
+            vanedb_rs_index_search_filtered_ex2(
+                h,
+                V2.as_ptr(),
+                1,
+                0,
+                0,
+                Some(accept_all),
+                null_mut(),
+                null(),
+                0,
+                null(),
+                0,
+                ids.as_mut_ptr(),
+                ds.as_mut_ptr(),
+                &mut beam_capped,
+            ) == 0
+        }),
         probe!("index", vanedb_rs_index_save, |h| {
             // A path that must never be written: the handle is rejected first.
             let path = std::ffi::CString::new(
