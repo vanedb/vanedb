@@ -29,9 +29,9 @@ Every pull request that touches the Rust workspace, `README.md`, `SECURITY.md`
 or this page (`ci.yml`'s `rust` path filter) runs `cargo test --workspace --exclude vanedb-py --features disk
 --locked`, the C consumer acceptance and the C archive packaging on each
 native row of this table (`rust-ci.yml`, `test-native`); the WebAssembly row
-runs `wasm-pack test` and the packaged-artifact checks instead (`test-wasm`). The engine that ships is the
-Rust engine; the frozen C++ reference has its own matrix in `cpp-ci.yml` and
-makes no claim here.
+runs `wasm-pack test` and the packaged-artifact checks instead (`test-wasm`,
+`test-wasm-node`). The engine that ships is the Rust engine; the frozen C++
+reference has its own matrix in `cpp-ci.yml` and makes no claim here.
 
 | Platform | Rust target | Runner | Artifacts | Notes |
 |---|---|---|---|---|
@@ -40,7 +40,7 @@ makes no claim here.
 | macOS ARM64 | `aarch64-apple-darwin` | `macos-latest` | C archive; wheels | tested with `disk`; deployment target 11.0 |
 | macOS Intel (x86-64) | `x86_64-apple-darwin` | `macos-15-intel` | C archive; wheels | deployment target 10.12; **until August 2027**, see below |
 | Windows x64 | `x86_64-pc-windows-msvc` | `windows-latest` | C archive; wheels | MSVC toolchain, Universal CRT |
-| WebAssembly | `wasm32-unknown-unknown` | `ubuntu-latest` | npm package (Node and browser halves) | tested in Node.js and headless Chrome (`wasm-pack test`); the packaged web artifact and the merged npm package run in Chrome, Firefox and WebKit through Playwright |
+| WebAssembly | `wasm32-unknown-unknown` | `ubuntu-latest` | npm package (Node and browser halves) | tested in Node.js 22, 24 and 26 and headless Chrome (`wasm-pack test`); the packaged web artifact and the merged npm package run in Chrome, Firefox and WebKit through Playwright |
 
 Python wheels are in this tier with one qualification. The full matrix (Linux
 x86-64 and ARM64 as `manylinux_2_17` and `musllinux_1_2`, macOS ARM64 and
@@ -96,7 +96,7 @@ experimental `gpu-metal` feature was removed (#257).
 | iOS | 13 for the C ABI | the deployment target [RFC 0002](rfcs/0002-c-abi-distribution.md) declares. CI evidence is the simulator run on the newest installed runtime; no run on iOS 13 itself is recorded. The Swift package of RFC 0007, not yet shipped, will target iOS 15 |
 | Windows | MSVC toolchain, Universal CRT | the C archive imports `VCRUNTIME140` and the Universal CRT, as [`vanedb-capi/README.md`](../vanedb-capi/README.md) records from the archive's `compatibility.json`. **A minimum Windows version is not verified**: consumer acceptance runs on `windows-latest`, and the PE subsystem version does not establish one |
 | Python | 3.11 to 3.14 | `requires-python >= 3.11` in `vanedb-py/pyproject.toml`; the release matrix builds and tests each of the four versions on every tested platform |
-| Node.js | 22 tested; package declares `engines.node >= 18` | the publish workflow builds and tests on Node 22; pull requests use the runner's default Node. Nothing runs on Node 18 or 20, so the `engines` range is a declaration, not a tested floor |
+| Node.js | 22 | `engines.node >= 22` in the published package; pull-request CI (`test-wasm-node`) and the publish workflow run the Node WebAssembly suite and packaged-artifact checks on Node 22, 24 and 26 |
 | Browsers | current Chrome, Firefox and WebKit | the versions Playwright and `wasm-pack` install at run time; no minimum browser version is verified |
 | Page size | 16 KiB alignment on Android; Linux not asserted | `DiskIndex` maps files and Android loads the C ABI as a shared library, so page size matters. The Linux runners' page size is the runner-image default (4 KiB is expected) and no CI step asserts it; the Android libraries are 16 KiB-aligned and were run once on 16 KiB pages (above). Linux kernels with 64 KiB pages are untested |
 
@@ -148,6 +148,10 @@ still runs the full suite and the C consumer acceptance on `macos-15-intel`.
 Dated; newest first. Tier moves and floor changes are recorded here and in
 [`CHANGELOG.md`](../CHANGELOG.md).
 
+- **2026-12-28** — Node.js floor raised from a declared `engines.node >= 18`
+  to 22, the oldest version CI now tests. The Node WebAssembly suite and
+  packaged-artifact checks run on Node.js 22, 24 and 26 in pull-request CI
+  and in the publish workflow (#372).
 - **2026-09-20** — First publication, implementing RFC 0012 (accepted
   2026-09-15). Tiers and floors record what CI already proved; no platform
   changed tier. Records the Intel macOS exit: native x86-64 macOS wheels and

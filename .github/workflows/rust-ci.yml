@@ -324,8 +324,9 @@ jobs:
         run: |
           # vanedb-wasm is excluded, not forgotten: its tests are
           # #[wasm_bindgen_test] and only execute under `wasm-pack test`,
-          # which the Test (WASM) job runs. Including it here reports 0% for
-          # code that is tested, which is a worse signal than omitting it.
+          # which the Test (WASM) and Test (WASM, Node) jobs run. Including it
+          # here reports 0% for code that is tested, which is a worse signal
+          # than omitting it.
           cargo llvm-cov --workspace --exclude vanedb-py --exclude vanedb-wasm \
             --features disk --locked --lcov --output-path lcov.info
       - name: Upload coverage to Codecov
@@ -462,21 +463,18 @@ jobs:
           toolchain: stable
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
       - name: Install wasm-pack
         run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
-      - name: Test WASM
-        run: cd vanedb-wasm && wasm-pack test --node --locked
       - name: Test WASM in Chrome
         env:
           WASM_BINDGEN_USE_BROWSER: '1'
         run: cd vanedb-wasm && wasm-pack test --headless --chrome --locked
-      - name: Test generated JavaScript conversions
+      - name: Pack JavaScript distributions
         run: |
           wasm-pack build vanedb-wasm --target nodejs --release --locked
-          node vanedb-wasm/tests/node.cjs ./vanedb-wasm/pkg
-          node vanedb-wasm/examples/quickstart.cjs
-      - name: Pack JavaScript distributions and test the installed Node artifact
-        run: |
           python3 scripts/package_wasm.py nodejs vanedb-wasm/pkg
           wasm-pack build vanedb-wasm --target web --release --out-dir ../target/wasm-web --locked
           python3 scripts/package_wasm.py web target/wasm-web
@@ -490,10 +488,8 @@ jobs:
       # The merged npm package is what gets published; without this it was
       # built and consumed only inside the release workflow, so a break in it
       # would surface at publish time rather than on the PR that caused it.
-      - name: Build and consume the merged npm package
-        run: |
-          python3 scripts/build_npm_package.py
-          python3 scripts/check_npm_package.py
+      - name: Build the merged npm package
+        run: python3 scripts/build_npm_package.py
       - name: Test the merged package's browser half in Chrome, Firefox and WebKit
         run: |
           npm pack target/npm/vanedb-wasm --pack-destination target/npm --ignore-scripts
@@ -506,6 +502,40 @@ jobs:
           name: vanedb-wasm-packages
           path: target/wasm-artifacts/
           if-no-files-found: error
+
+  test-wasm-node:
+    name: Test (WASM, Node ${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ['22', '24', '26']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node-version }}
+      - name: Install wasm-pack
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+      - name: Test WASM
+        run: cd vanedb-wasm && wasm-pack test --node --locked
+      - name: Test generated JavaScript conversions
+        run: |
+          wasm-pack build vanedb-wasm --target nodejs --release --locked
+          node vanedb-wasm/tests/node.cjs ./vanedb-wasm/pkg
+          node vanedb-wasm/examples/quickstart.cjs
+      - name: Pack JavaScript distributions and test the installed Node artifact
+        run: python3 scripts/package_wasm.py nodejs vanedb-wasm/pkg
+      - name: Build and consume the merged npm package
+        run: |
+          python3 scripts/build_npm_package.py
+          python3 scripts/check_npm_package.py
 
   build-ios:
     name: Test (iOS arm64 simulator and device build)
