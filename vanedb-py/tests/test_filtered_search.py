@@ -305,6 +305,16 @@ def _rng_stream(seed):
     return unit
 
 
+def test_approx_search_results_support_slice_indexing():
+    index = vanedb.ApproxIndex(1)
+    index.add_batch([0, 1, 2], [[0.], [1.], [2.]])
+    hits = index.search([0.], 3)
+    as_list = list(hits)
+    assert hits[:2] == as_list[:2]
+    assert hits[::-1] == as_list[::-1]
+    assert hits[-1] == as_list[-1]
+
+
 def test_approx_beam_capped_matches_the_pinned_l2_fixture():
     n, dim, k, queries = 20_000, 32, 10, 200
     unit = _rng_stream(42)

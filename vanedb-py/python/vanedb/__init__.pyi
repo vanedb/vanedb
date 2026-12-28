@@ -8,7 +8,7 @@ the runtime module, because a stub that drifts is worse than no stub.
 import enum
 import os
 from collections.abc import Callable, Iterator
-from typing import Any, TypeAlias
+from typing import Any, TypeAlias, overload
 
 __version__: str
 __all__: list[str]
@@ -105,7 +105,10 @@ class SearchResults:
 
     beam_capped: bool
     def __len__(self) -> int: ...
+    @overload
     def __getitem__(self, index: int) -> tuple[int, float]: ...
+    @overload
+    def __getitem__(self, index: slice) -> list[tuple[int, float]]: ...
     def __iter__(self) -> Iterator[tuple[int, float]]: ...
     def __eq__(self, other: object) -> bool: ...
 

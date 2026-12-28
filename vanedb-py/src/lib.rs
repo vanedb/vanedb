@@ -7,7 +7,7 @@ use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyOverflowError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyDict, PyTuple, PyType};
+use pyo3::types::{PyDict, PySlice, PySliceMethods, PyTuple, PyType};
 use pyo3::Borrowed;
 
 use ::vanedb::approx::{ApproxIndex, Filter, FilteredSearch, SearchParams};
@@ -531,7 +531,24 @@ impl PySearchResults {
         self.hits.len()
     }
 
-    fn __getitem__(&self, index: isize) -> PyResult<(u64, f32)> {
+    fn __getitem__<'py>(
+        &self,
+        py: Python<'py>,
+        index: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        if let Ok(slice) = index.cast::<PySlice>() {
+            let indices = slice.indices(self.hits.len() as isize)?;
+            let mut sliced = Vec::with_capacity(indices.slicelength);
+            let mut i = indices.start;
+            for _ in 0..indices.slicelength {
+                sliced.push(self.hits[i as usize]);
+                i += indices.step;
+            }
+            return Ok(sliced.into_pyobject(py)?.into_any());
+        }
+        let index: isize = index.extract().map_err(|_| {
+            PyTypeError::new_err("SearchResults indices must be integers or slices")
+        })?;
         let len = self.hits.len() as isize;
         let idx = if index < 0 { index + len } else { index };
         if idx < 0 || idx >= len {
@@ -539,7 +556,7 @@ impl PySearchResults {
                 "SearchResults index out of range",
             ));
         }
-        Ok(self.hits[idx as usize])
+        Ok(self.hits[idx as usize].into_pyobject(py)?.into_any())
     }
 
     fn __iter__(slf: PyRef<'_, Self>) -> PySearchResultsIter {
