@@ -109,6 +109,110 @@ fn short_filtered_results_distinguish_a_capped_beam_from_a_small_match_set() {
     );
 }
 
+fn line_index(n: u64) -> ApproxIndex {
+    let index = ApproxIndex::builder(1, Metric::L2)
+        .seed(SEED)
+        .build()
+        .unwrap();
+    for id in 0..n {
+        index.add(id, &[id as f32]).unwrap();
+    }
+    index
+}
+
+#[test]
+fn empty_filtered_search_reports_beam_capped_false() {
+    let index = ApproxIndex::builder(1, Metric::L2).build().unwrap();
+    let allowed = [1];
+    let found = index
+        .search_filtered(
+            &[0.0],
+            1,
+            &SearchParams::new().filter(Filter::Allow(&allowed)),
+        )
+        .unwrap();
+    assert!(found.results.is_empty());
+    assert!(!found.beam_capped);
+}
+
+#[test]
+fn deny_and_predicate_filters_report_beam_capped_from_live_match_counts() {
+    let index = line_index(32);
+    index.remove(3).unwrap();
+
+    let deny_few: Vec<u64> = (0..32).filter(|&id| id != 3 && id != 31).collect();
+    let few = index
+        .search_filtered(
+            &[0.0],
+            2,
+            &SearchParams::new()
+                .filter(Filter::Deny(&deny_few))
+                .ef_search(2)
+                .max_ef_search(2),
+        )
+        .unwrap();
+    assert!(few.results.len() < 2);
+    assert!(!few.beam_capped);
+
+    let deny_none: [u64; 0] = [];
+    let capped = index
+        .search_filtered(
+            &[0.0],
+            10,
+            &SearchParams::new()
+                .filter(Filter::Deny(&deny_none))
+                .ef_search(2)
+                .max_ef_search(2),
+        )
+        .unwrap();
+    if capped.results.len() < 10 {
+        assert!(capped.beam_capped);
+    }
+
+    let pred_few = |id: u64| id == 31;
+    let few_pred = index
+        .search_filtered(
+            &[0.0],
+            2,
+            &SearchParams::new()
+                .filter(Filter::Predicate(&pred_few))
+                .ef_search(2)
+                .max_ef_search(2),
+        )
+        .unwrap();
+    assert!(few_pred.results.len() < 2);
+    assert!(!few_pred.beam_capped);
+
+    let pred_many = |id: u64| id >= 16;
+    let many_pred = index
+        .search_filtered(
+            &[0.0],
+            10,
+            &SearchParams::new()
+                .filter(Filter::Predicate(&pred_many))
+                .ef_search(2)
+                .max_ef_search(2),
+        )
+        .unwrap();
+    if many_pred.results.len() < 10 {
+        assert!(many_pred.beam_capped);
+    }
+
+    let allow_missing = [3, 99, 100];
+    let missing = index
+        .search_filtered(
+            &[0.0],
+            2,
+            &SearchParams::new()
+                .filter(Filter::Allow(&allow_missing))
+                .ef_search(2)
+                .max_ef_search(2),
+        )
+        .unwrap();
+    assert!(missing.results.len() < 2);
+    assert!(!missing.beam_capped);
+}
+
 #[test]
 fn unfiltered_search_filtered_never_reports_beam_capped() {
     let index = ApproxIndex::builder(2, Metric::L2)
