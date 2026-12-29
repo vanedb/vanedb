@@ -7,8 +7,8 @@ the runtime module, because a stub that drifts is worse than no stub.
 
 import enum
 import os
-from collections.abc import Callable, Iterator
-from typing import Any, TypeAlias, overload
+from collections.abc import Callable, Iterable
+from typing import Any, TypeAlias
 
 __version__: str
 __all__: list[str]
@@ -95,22 +95,18 @@ class Metric(enum.IntEnum):
     COSINE = 1
     DOT = 2
 
-class SearchResults:
-    """Hits from `ApproxIndex.search`, nearest first.
+class SearchResults(list[tuple[int, float]]):
+    """Hits from `ApproxIndex.search`: `(id, distance)`, nearest first.
 
-    Compares equal to the previous `list[tuple[int, float]]` return.
-    `beam_capped` is true when a filtered search returned fewer than `k`
-    hits even though the filter matches at least `k` live ids.
+    A `list` with one attribute added. `beam_capped` is true when a filtered
+    search returned fewer than `k` hits and the filter matches more live ids
+    than were returned; raise `ef_search` or `max_ef_search` to recover them.
     """
 
     beam_capped: bool
-    def __len__(self) -> int: ...
-    @overload
-    def __getitem__(self, index: int) -> tuple[int, float]: ...
-    @overload
-    def __getitem__(self, index: slice) -> list[tuple[int, float]]: ...
-    def __iter__(self) -> Iterator[tuple[int, float]]: ...
-    def __eq__(self, other: object) -> bool: ...
+    def __init__(
+        self, hits: Iterable[tuple[int, float]] = ..., beam_capped: bool = ...
+    ) -> None: ...
 
 class FlatIndex:
     """Exact k-NN by brute-force scan. Thread-safe."""

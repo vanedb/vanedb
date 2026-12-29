@@ -1,5 +1,5 @@
-//! Filtered `ApproxIndex` search reports `beam_capped` when a short result
-//! is the beam giving up, not a small match set (#304).
+//! Filtered `ApproxIndex` search reports `beam_capped` when it returned fewer
+//! matches than exist, and not when a short result holds them all (#304).
 
 use vanedb::{ApproxIndex, Filter, Metric, SearchParams};
 
@@ -58,55 +58,44 @@ fn short_filtered_results_distinguish_a_capped_beam_from_a_small_match_set() {
     let allowed = allowed_every(500);
     assert_eq!(allowed.len(), 40);
     let small: Vec<u64> = allowed.iter().copied().take(5).collect();
-    let params = SearchParams::new().filter(Filter::Allow(&allowed));
-    let small_params = SearchParams::new().filter(Filter::Allow(&small));
-    let wide = SearchParams::new()
-        .filter(Filter::Allow(&allowed))
-        .ef_search(500);
-
-    let mut rng = Rng(QUERY_SEED);
-    let mut short_capped = 0usize;
-    let mut wide_short = 0usize;
-    for _ in 0..QUERIES {
-        let query = rng.vector(DIM);
-        let found = index.search_filtered(&query, K, &params).unwrap();
+    let search = |query: &[f32], ids: &[u64], ef: Option<usize>| {
+        let mut params = SearchParams::new().filter(Filter::Allow(ids));
+        if let Some(ef) = ef {
+            params = params.ef_search(ef);
+        }
+        let found = index.search_filtered(query, K, &params).unwrap();
         assert!(found
             .results
             .iter()
-            .all(|hit| allowed.binary_search(&hit.id).is_ok()));
-        if found.results.len() < K {
-            assert!(
-                found.beam_capped,
-                "a short result with {} matching ids must report beam_capped",
-                allowed.len()
-            );
-            short_capped += 1;
-        } else {
-            assert!(!found.beam_capped);
-        }
+            .all(|hit| ids.binary_search(&hit.id).is_ok()));
+        found
+    };
 
-        let few = index.search_filtered(&query, K, &small_params).unwrap();
-        assert!(few.results.len() < K);
-        assert!(
-            !few.beam_capped,
-            "a filter that matches fewer than k ids must report beam_capped == false"
-        );
+    let mut rng = Rng(QUERY_SEED);
+    let mut short = 0usize;
+    let mut small_short = 0usize;
+    for _ in 0..QUERIES {
+        let query = rng.vector(DIM);
+        let found = search(&query, &allowed, None);
+        assert_eq!(found.beam_capped, found.results.len() < K);
+        short += usize::from(found.beam_capped);
 
-        let filled = index.search_filtered(&query, K, &wide).unwrap();
-        if filled.results.len() < K {
-            wide_short += 1;
-        }
-        assert!(!filled.beam_capped || filled.results.len() < K);
-        if filled.results.len() == K {
-            assert!(!filled.beam_capped);
-        }
+        // Five matches can never fill `k`, so only a missing one counts.
+        let few = search(&query, &small, None);
+        assert_eq!(few.beam_capped, few.results.len() < small.len());
+        small_short += usize::from(few.beam_capped);
+
+        let filled = search(&query, &allowed, Some(500));
+        assert_eq!(filled.results.len(), K);
+        assert!(!filled.beam_capped);
     }
+    // Both outcomes must occur, or the equalities above prove half as much.
+    assert!((1..QUERIES).contains(&short), "short: {short}");
+    assert!(small_short > 0, "small_short: {small_short}");
 
-    eprintln!("default beam short results: {short_capped}/{QUERIES}");
-    assert_eq!(
-        wide_short, 0,
-        "ef_search = 500 must fill k on every query of this fixture"
-    );
+    let every = search(&rng.vector(DIM), &small, Some(N));
+    assert_eq!(every.results.len(), small.len());
+    assert!(!every.beam_capped);
 }
 
 fn line_index(n: u64) -> ApproxIndex {
@@ -135,82 +124,68 @@ fn empty_filtered_search_reports_beam_capped_false() {
     assert!(!found.beam_capped);
 }
 
+/// The flag compares the result with the live matches, not with `k`: a filter
+/// that matches nine ids and returns none of them has a capped beam even
+/// though nine could never fill `k = 10`.
 #[test]
-fn deny_and_predicate_filters_report_beam_capped_from_live_match_counts() {
-    let index = line_index(32);
-    index.remove(3).unwrap();
-
-    let deny_few: Vec<u64> = (0..32).filter(|&id| id != 3 && id != 31).collect();
-    let few = index
-        .search_filtered(
-            &[0.0],
-            2,
-            &SearchParams::new()
-                .filter(Filter::Deny(&deny_few))
-                .ef_search(2)
-                .max_ef_search(2),
-        )
-        .unwrap();
-    assert!(few.results.len() < 2);
-    assert!(!few.beam_capped);
-
-    let deny_none: [u64; 0] = [];
-    let capped = index
-        .search_filtered(
-            &[0.0],
-            10,
-            &SearchParams::new()
-                .filter(Filter::Deny(&deny_none))
-                .ef_search(2)
-                .max_ef_search(2),
-        )
-        .unwrap();
-    if capped.results.len() < 10 {
-        assert!(capped.beam_capped);
+fn every_filter_kind_reports_matches_the_beam_missed() {
+    const COUNT: u64 = 3_000;
+    let index = line_index(COUNT);
+    // Tombstones match every filter below and must never count as live.
+    let removed = [COUNT - 1, COUNT - 2];
+    for id in removed {
+        index.remove(id).unwrap();
     }
 
-    let pred_few = |id: u64| id == 31;
-    let few_pred = index
-        .search_filtered(
-            &[0.0],
-            2,
-            &SearchParams::new()
-                .filter(Filter::Predicate(&pred_few))
-                .ef_search(2)
-                .max_ef_search(2),
-        )
-        .unwrap();
-    assert!(few_pred.results.len() < 2);
-    assert!(!few_pred.beam_capped);
+    for matching in [0u64, 1, 3, 9, 10, 20] {
+        // The far end of the line from the query, out of a narrow beam's reach.
+        let first = COUNT - 2 - matching;
+        let allow: Vec<u64> = (first..COUNT).collect();
+        let deny: Vec<u64> = (0..first).collect();
+        let predicate = |id: u64| id >= first;
+        let filters = [
+            ("allow", Filter::Allow(&allow)),
+            ("deny", Filter::Deny(&deny)),
+            ("predicate", Filter::Predicate(&predicate)),
+        ];
+        for (kind, filter) in filters {
+            let search = |ef: usize| {
+                let params = SearchParams::new().filter(filter).ef_search(ef);
+                index.search_filtered(&[0.0], K, &params).unwrap()
+            };
+            let narrow = search(K);
+            assert_eq!(narrow.results.len(), 0, "{kind}, {matching} matching");
+            assert_eq!(narrow.beam_capped, matching > 0, "{kind}, {matching}");
 
-    let pred_many = |id: u64| id >= 16;
-    let many_pred = index
-        .search_filtered(
-            &[0.0],
-            10,
-            &SearchParams::new()
-                .filter(Filter::Predicate(&pred_many))
-                .ef_search(2)
-                .max_ef_search(2),
-        )
-        .unwrap();
-    if many_pred.results.len() < 10 {
-        assert!(many_pred.beam_capped);
+            let wide = search(COUNT as usize);
+            assert_eq!(
+                wide.results.len(),
+                K.min(matching as usize),
+                "{kind}, {matching} matching"
+            );
+            assert!(!wide.beam_capped, "{kind}, {matching} matching");
+        }
     }
+}
 
-    let allow_missing = [3, 99, 100];
-    let missing = index
-        .search_filtered(
-            &[0.0],
-            2,
-            &SearchParams::new()
-                .filter(Filter::Allow(&allow_missing))
-                .ef_search(2)
-                .max_ef_search(2),
-        )
-        .unwrap();
-    assert!(missing.results.len() < 2);
-    assert!(!missing.beam_capped);
+/// A partly filled result: the beam reached the near matches and not the far.
+#[test]
+fn a_partial_result_is_capped_only_while_a_match_is_missing() {
+    let index = line_index(3_000);
+    let near = [0u64, 1, 2];
+    let near_and_far = [0u64, 1, 2, 2_999];
+    let search = |ids: &[u64]| {
+        let params = SearchParams::new().filter(Filter::Allow(ids)).ef_search(K);
+        index.search_filtered(&[0.0], K, &params).unwrap()
+    };
+
+    let complete = search(&near);
+    assert_eq!(complete.results.len(), 3);
+    assert!(!complete.beam_capped);
+
+    let partial = search(&near_and_far);
+    assert_eq!(partial.results.len(), 3);
+    assert!(partial.beam_capped);
 }
 
 #[test]

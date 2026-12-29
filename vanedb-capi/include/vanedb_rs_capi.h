@@ -488,9 +488,9 @@ uintptr_t vanedb_rs_index_search_filtered_ex(vanedb_rs_index h,
  * `vanedb_rs_index_search_filtered_ex` plus a `beam_capped` out-flag.
  *
  * `beam_capped` is set to `true` when a filtered search returned fewer than
- * `k` hits even though the filter matches at least `k` live ids. Raise
+ * `k` hits and the filter matches more live ids than were returned. Raise
  * `ef_search` or `max_ef_search` in that case. Unfiltered calls, exact
- * scans, and filters that match fewer than `k` ids write `false`.
+ * scans, and results that hold every match write `false`.
  *
  * Every other argument, validation rule and failure code is exactly that of
  * `vanedb_rs_index_search_filtered_ex`. On failure `beam_capped` is left

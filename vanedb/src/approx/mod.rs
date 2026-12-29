@@ -50,17 +50,19 @@ mod storage;
 pub use filter::Filter;
 
 /// Hits from an [`ApproxIndex`] search, plus whether a filtered beam stopped
-/// short of `k` while the filter still matches at least `k` live ids.
+/// before it found every match it had room for.
 ///
-/// Unfiltered searches, exact scans, and filters that match fewer than `k`
-/// ids report [`beam_capped`](Self::beam_capped) as `false`. The flag lives
-/// here rather than on [`SearchResult`] so the per-hit layout stays unchanged.
+/// A result that holds every live id the filter matches reports
+/// [`beam_capped`](Self::beam_capped) as `false` however short it is, and so
+/// do unfiltered searches and exact scans. The flag lives here rather than on
+/// [`SearchResult`] so the per-hit layout stays unchanged.
 #[derive(Debug, Clone)]
 pub struct FilteredSearch {
     /// Nearest matches, nearest first.
     pub results: Vec<SearchResult>,
-    /// `true` when the result is shorter than `k` and raising `ef_search` or
-    /// `max_ef_search` can recover more matching ids.
+    /// `true` when the result is shorter than `k` and the filter matches more
+    /// live ids than were returned. Raising `ef_search` or `max_ef_search`
+    /// can recover them.
     pub beam_capped: bool,
 }
 
@@ -778,9 +780,10 @@ impl ApproxIndex {
     /// [`search_with`](Self::search_with) returning a [`FilteredSearch`].
     ///
     /// When a filter is present and the result is shorter than `k`,
-    /// [`FilteredSearch::beam_capped`] is `true` if the filter still matches
-    /// at least `k` live ids. Raise `ef_search` or `max_ef_search` in that
-    /// case. The search itself does not widen past `max_ef_search`.
+    /// [`FilteredSearch::beam_capped`] is `true` if the filter matches more
+    /// live ids than were returned, including when it matches fewer than `k`.
+    /// Raise `ef_search` or `max_ef_search` in that case. The search itself
+    /// does not widen past `max_ef_search`.
     pub fn search_filtered(
         &self,
         query: &[f32],
@@ -908,11 +911,14 @@ impl ApproxIndex {
                     .collect();
                 results.sort();
                 results.truncate(k);
+                // Compare against what was returned, not against `k`: nine
+                // matches and an empty result is a beam that gave up, even
+                // though nine could never have filled `k = 10`.
                 let beam_capped = report_cap
                     && results.len() < k
                     && filter
                         .as_ref()
-                        .is_some_and(|f| live_matches_at_least(&inner, f, k));
+                        .is_some_and(|f| live_matches_at_least(&inner, f, results.len() + 1));
                 return Ok((results, beam_capped));
             }
             // Beam widening: double beam up to max_ef_search
@@ -1142,14 +1148,14 @@ impl std::fmt::Debug for ApproxIndexBuilder {
     }
 }
 
-fn live_matches_at_least(inner: &Inner, filter: &Filter<'_>, k: usize) -> bool {
+fn live_matches_at_least(inner: &Inner, filter: &Filter<'_>, n: usize) -> bool {
     let mut matched = 0usize;
     match filter {
         Filter::Allow(ids) => {
             for &id in *ids {
                 if inner.id_map.contains_key(&id) {
                     matched += 1;
-                    if matched >= k {
+                    if matched >= n {
                         return true;
                     }
                 }
@@ -1159,7 +1165,7 @@ fn live_matches_at_least(inner: &Inner, filter: &Filter<'_>, k: usize) -> bool {
             for iid in 0..inner.count {
                 if !inner.deleted[iid] && ids.binary_search(&inner.ext_ids[iid]).is_err() {
                     matched += 1;
-                    if matched >= k {
+                    if matched >= n {
                         return true;
                     }
                 }
@@ -1169,7 +1175,7 @@ fn live_matches_at_least(inner: &Inner, filter: &Filter<'_>, k: usize) -> bool {
             for iid in 0..inner.count {
                 if !inner.deleted[iid] && pred(inner.ext_ids[iid]) {
                     matched += 1;
-                    if matched >= k {
+                    if matched >= n {
                         return true;
                     }
                 }

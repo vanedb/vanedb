@@ -39,7 +39,7 @@ impl WasmSearchResults {
     }
 
     /// `true` when a filtered graph search returned fewer than `k` hits
-    /// even though the filter matches at least `k` live ids.
+    /// and the filter matches more live ids than were returned.
     #[wasm_bindgen(getter, js_name = beamCapped)]
     pub fn beam_capped(&self) -> bool {
         self.beam_capped

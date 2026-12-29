@@ -7,7 +7,7 @@ use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyOverflowError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyDict, PySlice, PySliceMethods, PyTuple, PyType};
+use pyo3::types::{PyDict, PyTuple, PyType};
 use pyo3::Borrowed;
 
 use ::vanedb::approx::{ApproxIndex, Filter, FilteredSearch, SearchParams};
@@ -508,119 +508,27 @@ fn extract_py_filter<'a>(
     Ok(PyFilterHolder::None)
 }
 
-/// Search hits plus whether a filtered graph beam stopped short of `k`.
-///
-/// Behaves as the previous `list[tuple[int, float]]` return (`len`, indexing,
-/// iteration, equality with a list) and adds [`beam_capped`](Self::beam_capped).
-#[pyclass(module = "vanedb", name = "SearchResults")]
-struct PySearchResults {
-    hits: Vec<(u64, f32)>,
-    beam_capped: bool,
-}
+/// `vanedb.SearchResults`, looked up once and at first use, as `Metric` is:
+/// the package's `__init__` defines it after importing this extension.
+static SEARCH_RESULTS: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
 
-#[pymethods]
-impl PySearchResults {
-    /// `true` when a filtered `ApproxIndex` search returned fewer than `k`
-    /// hits even though the filter matches at least `k` live ids.
-    #[getter]
-    fn beam_capped(&self) -> bool {
-        self.beam_capped
-    }
-
-    fn __len__(&self) -> usize {
-        self.hits.len()
-    }
-
-    fn __getitem__<'py>(
-        &self,
-        py: Python<'py>,
-        index: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        if let Ok(slice) = index.cast::<PySlice>() {
-            let indices = slice.indices(self.hits.len() as isize)?;
-            let mut sliced = Vec::with_capacity(indices.slicelength);
-            let mut i = indices.start;
-            for _ in 0..indices.slicelength {
-                sliced.push(self.hits[i as usize]);
-                i += indices.step;
-            }
-            return Ok(sliced.into_pyobject(py)?.into_any());
-        }
-        let index: isize = index.extract().map_err(|_| {
-            PyTypeError::new_err("SearchResults indices must be integers or slices")
-        })?;
-        let len = self.hits.len() as isize;
-        let idx = if index < 0 { index + len } else { index };
-        if idx < 0 || idx >= len {
-            return Err(pyo3::exceptions::PyIndexError::new_err(
-                "SearchResults index out of range",
-            ));
-        }
-        Ok(self.hits[idx as usize].into_pyobject(py)?.into_any())
-    }
-
-    fn __iter__(slf: PyRef<'_, Self>) -> PySearchResultsIter {
-        PySearchResultsIter {
-            hits: slf.hits.clone(),
-            index: 0,
-        }
-    }
-
-    fn __eq__(&self, other: &Bound<'_, PyAny>) -> PyResult<bool> {
-        let Ok(seq) = other.try_iter() else {
-            return Ok(false);
-        };
-        let mut other_hits = Vec::new();
-        for item in seq {
-            let item = item?;
-            let Ok((id, distance)) = item.extract::<(u64, f32)>() else {
-                return Ok(false);
-            };
-            other_hits.push((id, distance));
-        }
-        Ok(self.hits == other_hits)
-    }
-
-    fn __repr__(&self) -> String {
-        format!(
-            "SearchResults({:?}, beam_capped={})",
-            self.hits, self.beam_capped
-        )
-    }
-}
-
-#[pyclass]
-struct PySearchResultsIter {
-    hits: Vec<(u64, f32)>,
-    index: usize,
-}
-
-#[pymethods]
-impl PySearchResultsIter {
-    fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
-        slf
-    }
-
-    fn __next__(mut slf: PyRefMut<'_, Self>) -> Option<(u64, f32)> {
-        let hit = slf.hits.get(slf.index).copied();
-        if hit.is_some() {
-            slf.index += 1;
-        }
-        hit
-    }
-}
-
-impl From<FilteredSearch> for PySearchResults {
-    fn from(found: FilteredSearch) -> Self {
-        Self {
-            hits: found
-                .results
-                .into_iter()
-                .map(|r| (r.id, r.distance))
-                .collect(),
-            beam_capped: found.beam_capped,
-        }
-    }
+/// Hits as a `vanedb.SearchResults`. That class is a real `list` subclass, so
+/// slicing, concatenation, `json.dumps` and `isinstance(hits, list)` keep
+/// working for callers written against the plain list this used to return.
+fn search_results(py: Python<'_>, found: FilteredSearch) -> PyResult<Bound<'_, PyAny>> {
+    let hits: Vec<(u64, f32)> = found
+        .results
+        .into_iter()
+        .map(|r| (r.id, r.distance))
+        .collect();
+    SEARCH_RESULTS
+        .get_or_try_init(py, || {
+            py.import("vanedb")?
+                .getattr("SearchResults")
+                .map(|class| class.unbind())
+        })?
+        .bind(py)
+        .call1((hits, found.beam_capped))
 }
 
 fn run_search_with_filter<T>(
@@ -1001,9 +909,9 @@ impl PyIndex {
     /// max_ef_search limits beam widening, not the number of nodes visited.
     #[pyo3(signature = (query, k, *, ef_search=None, max_ef_search=None, filter=None, allow_ids=None, deny_ids=None))]
     #[allow(clippy::too_many_arguments)] // Public keyword-only search options.
-    fn search(
+    fn search<'py>(
         &self,
-        py: Python<'_>,
+        py: Python<'py>,
         query: &Bound<'_, PyAny>,
         #[pyo3(from_py_with = one_usize)] k: usize,
         ef_search: Option<&Bound<'_, PyAny>>,
@@ -1011,7 +919,7 @@ impl PyIndex {
         filter: Option<&Bound<'_, PyAny>>,
         allow_ids: Option<&Bound<'_, PyAny>>,
         deny_ids: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<PySearchResults> {
+    ) -> PyResult<Bound<'py, PyAny>> {
         let q = vec_f32(query)?;
         let ef = ef_search.map(one_usize).transpose()?;
         let max_ef = max_ef_search.map(one_usize).transpose()?;
@@ -1025,10 +933,10 @@ impl PyIndex {
             base_params = base_params.max_ef_search(m);
         }
 
-        Ok(run_approx_search(py, self, &py_filter, base_params, |p| {
+        let found = run_approx_search(py, self, &py_filter, base_params, |p| {
             self.inner.search_filtered(&q, k, p)
-        })?
-        .into())
+        })?;
+        search_results(py, found)
     }
 
     /// The vector stored under `id`, or `None` when no vector is stored under
@@ -1388,12 +1296,12 @@ fn vanedb(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // disagreed with the wheel's own metadata the first time the
     // version moved.
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
-    // `Metric` is defined in `python/vanedb/__init__.py` as an `enum.IntEnum`
-    // (see `PyMetric`), so it is not a class of this module. `__all__` below
-    // is what `__init__` star-imports, and it adds `Metric` itself.
+    // `Metric` (an `enum.IntEnum`, see `PyMetric`) and `SearchResults` (a
+    // `list`, see `search_results`) are defined in `python/vanedb/__init__.py`,
+    // so they are not classes of this module. `__all__` below is what
+    // `__init__` star-imports, and it adds those two itself.
     m.add_class::<PyStore>()?;
     m.add_class::<PyIndex>()?;
-    m.add_class::<PySearchResults>()?;
     m.add_class::<PyDiskStore>()?;
     m.add_class::<PyDiskStoreBuilder>()?;
     let classes = error_classes(m.py())?;
@@ -1401,7 +1309,6 @@ fn vanedb(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let mut exported = vec![
         "FlatIndex",
         "ApproxIndex",
-        "SearchResults",
         "DiskIndex",
         "DiskIndexBuilder",
         "VaneError",

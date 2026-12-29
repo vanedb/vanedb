@@ -1051,7 +1051,7 @@ fn filtered_search_ex2_reports_beam_capped_on_the_pinned_l2_fixture() {
         }
 
         let mut query_state = 0xC0FF_EE00_D15E_A5E5u64;
-        let mut wide_short = 0usize;
+        let mut small_short = 0usize;
         for _ in 0..200 {
             let query: Vec<f32> = (0..DIM).map(|_| splitmix_unit(&mut query_state)).collect();
             let mut ids = [0u64; K];
@@ -1077,11 +1077,7 @@ fn filtered_search_ex2_reports_beam_capped_on_the_pinned_l2_fixture() {
                 vanedb_capi::vanedb_rs_last_error(),
                 vanedb_capi::VANEDB_RS_OK
             );
-            if n < K {
-                assert!(beam_capped);
-            } else {
-                assert!(!beam_capped);
-            }
+            assert_eq!(beam_capped, n < K);
 
             beam_capped = true;
             let n_small = vanedb_capi::vanedb_rs_index_search_filtered_ex2(
@@ -1100,8 +1096,8 @@ fn filtered_search_ex2_reports_beam_capped_on_the_pinned_l2_fixture() {
                 distances.as_mut_ptr(),
                 &mut beam_capped,
             );
-            assert!(n_small < K);
-            assert!(!beam_capped);
+            assert_eq!(beam_capped, n_small < small.len());
+            small_short += usize::from(beam_capped);
 
             beam_capped = true;
             let n_wide = vanedb_capi::vanedb_rs_index_search_filtered_ex2(
@@ -1120,14 +1116,10 @@ fn filtered_search_ex2_reports_beam_capped_on_the_pinned_l2_fixture() {
                 distances.as_mut_ptr(),
                 &mut beam_capped,
             );
-            if n_wide < K {
-                wide_short += 1;
-            }
-            if n_wide == K {
-                assert!(!beam_capped);
-            }
+            assert_eq!(n_wide, K);
+            assert!(!beam_capped);
         }
-        assert_eq!(wide_short, 0);
+        assert!(small_short > 0);
         vanedb_capi::vanedb_rs_index_free(index);
     }
 }

@@ -1,6 +1,9 @@
 """Filtered search across the installed wheel's three index implementations."""
 
+import copy
 import functools
+import json
+import pickle
 import subprocess
 import sys
 import textwrap
@@ -305,14 +308,51 @@ def _rng_stream(seed):
     return unit
 
 
-def test_approx_search_results_support_slice_indexing():
+def test_approx_search_results_are_a_list():
+    """`search` returned a plain list before `beam_capped`; it must still be one."""
     index = vanedb.ApproxIndex(1)
     index.add_batch([0, 1, 2], [[0.], [1.], [2.]])
     hits = index.search([0.], 3)
-    as_list = list(hits)
-    assert hits[:2] == as_list[:2]
-    assert hits[::-1] == as_list[::-1]
-    assert hits[-1] == as_list[-1]
+    expected = [(0, 0.0), (1, 1.0), (2, 4.0)]
+    assert isinstance(hits, vanedb.SearchResults)
+    assert isinstance(hits, list)
+    assert hits == expected and expected == hits
+    assert repr(hits) == repr(expected)
+    assert hits[-1] == expected[-1]
+    assert hits[:2] == expected[:2]
+    assert hits[::-1] == expected[::-1]
+    assert hits + [(9, 9.0)] == expected + [(9, 9.0)]
+    assert [(9, 9.0)] + hits == [(9, 9.0)] + expected
+    assert json.loads(json.dumps(hits)) == [list(hit) for hit in expected]
+    assert hits.beam_capped is False
+    hits.sort(reverse=True)
+    assert hits == expected[::-1]
+    assert index.search([0.], 3, allow_ids=[]) == []
+
+
+@pytest.mark.parametrize("protocol", range(pickle.HIGHEST_PROTOCOL + 1))
+def test_approx_search_results_survive_copy_and_pickle(protocol):
+    hits = vanedb.SearchResults([(1, 0.5)], beam_capped=True)
+    for clone in (copy.copy(hits), copy.deepcopy(hits),
+                  pickle.loads(pickle.dumps(hits, protocol))):
+        assert type(clone) is vanedb.SearchResults
+        assert clone == hits
+        assert clone.beam_capped is True
+
+
+@pytest.mark.parametrize("matching", [0, 3, 9, 10, 20])
+def test_beam_capped_compares_with_the_matches_not_with_k(matching):
+    count, k = 3_000, 10
+    index = vanedb.ApproxIndex(1)
+    index.add_batch(list(range(count)), [[float(i)] for i in range(count)])
+    first = count - matching
+    for kwargs in ({"allow_ids": list(range(first, count))},
+                   {"deny_ids": list(range(first))},
+                   {"filter": lambda i: i >= first}):
+        narrow = index.search([0.], k, ef_search=k, **kwargs)
+        assert (len(narrow), narrow.beam_capped) == (0, matching > 0)
+        wide = index.search([0.], k, ef_search=count, **kwargs)
+        assert (len(wide), wide.beam_capped) == (min(k, matching), False)
 
 
 def test_approx_beam_capped_matches_the_pinned_l2_fixture():
@@ -324,21 +364,15 @@ def test_approx_beam_capped_matches_the_pinned_l2_fixture():
     allowed = list(range(0, n, 500))
     small = allowed[:5]
     query_unit = _rng_stream(0xC0FFEE00D15EA5E5)
-    wide_short = 0
+    small_short = 0
     for _ in range(queries):
         query = [query_unit() for _ in range(dim)]
         found = index.search(query, k, allow_ids=allowed)
-        assert isinstance(found, vanedb.SearchResults)
-        if len(found) < k:
-            assert found.beam_capped is True
-        else:
-            assert found.beam_capped is False
+        assert found.beam_capped is (len(found) < k)
         few = index.search(query, k, allow_ids=small)
-        assert len(few) < k
-        assert few.beam_capped is False
+        assert few.beam_capped is (len(few) < len(small))
+        small_short += few.beam_capped
         filled = index.search(query, k, allow_ids=allowed, ef_search=500)
-        if len(filled) < k:
-            wide_short += 1
-        if len(filled) == k:
-            assert filled.beam_capped is False
-    assert wide_short == 0
+        assert len(filled) == k
+        assert filled.beam_capped is False
+    assert small_short > 0

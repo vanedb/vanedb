@@ -1079,7 +1079,7 @@ fn filtered_search_reports_beam_capped_on_the_pinned_l2_fixture() {
         JsValue::from(opts)
     };
     let mut query_state = 0xC0FF_EE00_D15E_A5E5u64;
-    let mut wide_short = 0usize;
+    let mut small_short = 0usize;
     for _ in 0..200 {
         let query: Vec<f32> = (0..DIM).map(|_| splitmix_unit(&mut query_state)).collect();
         let found = index
@@ -1089,11 +1089,7 @@ fn filtered_search_reports_beam_capped_on_the_pinned_l2_fixture() {
                 Some(options(&allowed, None)),
             )
             .unwrap();
-        if found.length() < K {
-            assert!(found.beam_capped());
-        } else {
-            assert!(!found.beam_capped());
-        }
+        assert_eq!(found.beam_capped(), found.length() < K);
         let few = index
             .search(
                 &v(&query),
@@ -1101,8 +1097,8 @@ fn filtered_search_reports_beam_capped_on_the_pinned_l2_fixture() {
                 Some(options(&small, None)),
             )
             .unwrap();
-        assert!(few.length() < K);
-        assert!(!few.beam_capped());
+        assert_eq!(few.beam_capped(), few.length() < small.len());
+        small_short += usize::from(few.beam_capped());
         let filled = index
             .search(
                 &v(&query),
@@ -1110,14 +1106,10 @@ fn filtered_search_reports_beam_capped_on_the_pinned_l2_fixture() {
                 Some(options(&allowed, Some(500.0))),
             )
             .unwrap();
-        if filled.length() < K {
-            wide_short += 1;
-        }
-        if filled.length() == K {
-            assert!(!filled.beam_capped());
-        }
+        assert_eq!(filled.length(), K);
+        assert!(!filled.beam_capped());
     }
-    assert_eq!(wide_short, 0);
+    assert!(small_short > 0);
 }
 
 /// Every engine failure throws an `Error` whose `code` mirrors the C ABI's
