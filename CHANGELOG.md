@@ -9,6 +9,12 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html); until
 
 ## [Unreleased]
 
+### Changed
+
+- `@vanedb/wasm` declares `engines.node >= 22`. Pull-request CI and the
+  publish workflow run the Node WebAssembly suite and packaged-artifact
+  checks on Node.js 22, 24 and 26 (#372).
+
 ### Removed
 
 - The optional `gpu-metal` Cargo feature, `vanedb::gpu`, and the `metal` and
