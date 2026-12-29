@@ -319,7 +319,7 @@ def main() -> None:
             "./node/index.cjs",
             "./node/index.mjs",
         ],
-        "engines": {"node": ">=18"},
+        "engines": {"node": ">=22"},
     }
     (out / "package.json").write_text(json.dumps(package, indent=2) + "\n")
     print(f"npm package assembled at {out}")
