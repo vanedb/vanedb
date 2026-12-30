@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   verify:
-    name: Build and consume the package
+    name: Build the package
     runs-on: ubuntu-latest
       # Without this a hung job holds GitHub's six-hour default. These are
       # the jobs that carry an OIDC credential and a protected environment,
@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           registry-url: 'https://registry.npmjs.org'
@@ -82,9 +82,6 @@ jobs:
           cd target/npm
           sha256sum ./*.tgz > SHA256SUMS
 
-      - name: Consume the release tarball as an installed dependency
-        run: python3 scripts/check_npm_package.py target/npm/*.tgz
-
       # The publish job is gated off in every rehearsal, so `npm publish` has
       # never executed until the run that cannot be undone. A dry run here
       # exercises the same command against the same tarball, without a
@@ -103,9 +100,58 @@ jobs:
             target/npm/SHA256SUMS
           if-no-files-found: error
 
+  verify-node:
+    name: Consume the package on Node ${{ matrix.node-version }}
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ['22', '24', '26']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node-version }}
+          registry-url: 'https://registry.npmjs.org'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+      - name: Install wasm-pack
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vanedb-wasm-npm
+          path: release
+      - name: Verify the release tarball checksum
+        run: |
+          cd release
+          count=$(find . -maxdepth 1 -name '*.tgz' | wc -l)
+          if [ "$count" -ne 1 ]; then
+            echo "expected exactly one tarball in the artifact, found $count" >&2
+            exit 1
+          fi
+          sha256sum --check SHA256SUMS
+      - name: Test WASM
+        run: cd vanedb-wasm && wasm-pack test --node --locked
+      - name: Test generated JavaScript conversions
+        run: |
+          wasm-pack build vanedb-wasm --target nodejs --release --locked
+          node vanedb-wasm/tests/node.cjs ./vanedb-wasm/pkg
+          node vanedb-wasm/examples/quickstart.cjs
+      - name: Pack JavaScript distributions and test the installed Node artifact
+        run: python3 scripts/package_wasm.py nodejs vanedb-wasm/pkg
+      - name: Consume the release tarball as an installed dependency
+        run: python3 scripts/check_npm_package.py release/*.tgz
+
   publish:
     name: Publish to npm
-    needs: verify
+    needs: [verify, verify-node]
     # Same form as the crate and Python workflows: a workflow_dispatch can
     # never satisfy it, whatever ref it names.
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/vanedb-wasm-v')
@@ -121,7 +167,7 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           registry-url: 'https://registry.npmjs.org'
