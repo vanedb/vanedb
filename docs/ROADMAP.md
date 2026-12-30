@@ -54,17 +54,13 @@ device-support claim.
 
 ## Newer runtimes and toolchains
 
-All three are in milestone 0.3.0, and none is claimed before CI proves it.
+Both are in milestone 0.3.0, and neither is claimed before CI proves it.
 
 - **Python 3.15, then 3.16**
   ([#370](https://github.com/vanedb/vanedb/issues/370)). The wheels cover
   CPython 3.11 to 3.14 and are built per interpreter version, so each new
   one needs a PyO3 release that supports it, a column in the wheel matrix
   and an installed-wheel test run.
-- **Node.js 24 and 26**
-  ([#372](https://github.com/vanedb/vanedb/issues/372)). Only Node 22 is
-  tested today; the declared floor of 18 is to be raised to a tested
-  version.
 - **Current Android NDK and emulator API level**
   ([#373](https://github.com/vanedb/vanedb/issues/373)), in place of NDK
   r26b and API 29.
