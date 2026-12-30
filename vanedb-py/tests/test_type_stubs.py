@@ -49,9 +49,14 @@ def _runtime_members(obj: type) -> set[str]:
         # `dir()` on an IntEnum lists every int method; the members are the
         # surface the stub declares.
         return set(obj.__members__)
+    names = set(dir(obj))
+    if issubclass(obj, list):
+        # `SearchResults` is a list; `append`, `sort` and the rest are the
+        # built-in's to declare, and the stub names it as the base.
+        names -= set(dir(list))
     return {
         name
-        for name in dir(obj)
+        for name in names
         if not name.startswith("_") or name in {"__len__", "__init__"}
     }
 

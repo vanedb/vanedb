@@ -19,7 +19,7 @@ a limit are named beside it.
 | `k` | at least 1; the graph's effective beam is at least `k` | validation | none planned |
 | Payload | none stored | | RFC 0009 |
 | Metadata filtering | external ID allow/deny lists and predicates (since 0.2.0); no metadata is stored | `SearchParams::filter` on every index (RFC 0004) | RFC 0009 adds stored payload |
-| Filtered graph beam cap (`max_ef_search`) | default 4 × the effective initial beam; raised to at least that beam and capped at the stored slot count, tombstones included; one 20k-vector L2 experiment at 0.2% selectivity and `k = 10` under-filled 180/200 queries; tune on the actual workload, since no universal selectivity floor is established (#304) | `ApproxIndex::search_with`; bounds the beam width alone, not the visited nodes or distance evaluations, and widening runs pass after pass up to it until `k` matches are found or every stored slot has been scored (PR #263) | none planned |
+| Filtered graph beam cap (`max_ef_search`) | default 4 × the effective initial beam; raised to at least that beam and capped at the stored slot count, tombstones included; one 20k-vector L2 experiment at 0.2% selectivity and `k = 10` under-filled 180/200 queries; tune on the actual workload, since no universal selectivity floor is established (#304). `ApproxIndex::search_filtered` (Python `SearchResults.beam_capped`, WebAssembly `SearchResults.beamCapped`, C `vanedb_rs_index_search_filtered_ex2`) reports `beam_capped == true` when a filtered result is shorter than `k` and the filter matches more live ids than were returned; raise `ef_search` or `max_ef_search` in that case. The search does not widen past the cap on its own | `ApproxIndex::search_with` / `search_filtered`; bounds the beam width alone, not the visited nodes or distance evaluations, and widening runs pass after pass up to it until `k` matches are found or every stored slot has been scored (PR #263) | none planned |
 | Allow/deny list length | no limit beyond address space (the C ABI rejects a length above `isize::MAX / 8`); entries must be strictly ascending with no duplicates | validation on every search | none planned |
 | Filter predicates | synchronous, called on the searching thread, possibly more than once per id on the graph; run under the index's read lock (`FlatIndex`, `ApproxIndex`) so they must not touch the searched index, though they may consult other indexes; a C callback must not unwind a foreign exception or `longjmp` | `Filter::Predicate`; C `vanedb_rs_filter_fn` | none planned |
 | `ef_search` / `max_ef_search` on `FlatIndex` and `DiskIndex` | ignored: exact scans have no beam, only the filter is read | `SearchParams` | none planned |
@@ -173,7 +173,9 @@ These are the reason RFC 0005 (quantized storage: int8 is 4× smaller, binary
 - Payload or metadata storage (RFC 0009). Filtered search (since 0.2.0)
   works through external ID lists or predicates (RFC 0004): exact indexes
   scan once; approximate filtering can return fewer than `k` matches at its
-  beam cap. Predicates must not access the index being searched.
+  beam cap. When that happens and the filter matches more live ids than were
+  returned, `beam_capped` is `true`; raise `ef_search` or `max_ef_search`.
+  Predicates must not access the index being searched.
 - Quantized or compressed vectors (RFC 0005).
 - Approximate search over a corpus larger than RAM (RFC 0008).
 - Mobile SDKs beyond the C ABI (RFC 0007).
