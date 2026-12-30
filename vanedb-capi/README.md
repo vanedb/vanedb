@@ -203,13 +203,15 @@ header never declared. Recompiling against the new header is mandatory.
 From the release that ships this change, Linux shared libraries carry
 `SONAME` `libvanedb_capi.so.<VANEDB_RS_ABI_VERSION>`, and the archive also
 ships that filename so the loader can find the library. `-lvanedb_capi` and
-the CMake and pkg-config files still open `libvanedb_capi.so`. macOS dylibs
-record current and compatibility version `<VANEDB_RS_ABI_VERSION>.0.0`. A
-binary linked
-against one ABI version then looks for that identity at load time. This does
-not protect binaries built against earlier releases. Swapping a library in
-place under the same recorded identity is still unsafe; bumping
-`VANEDB_RS_ABI_VERSION` changes the identity (#303).
+the CMake and pkg-config files still open `libvanedb_capi.so`. A binary
+linked against one ABI version then looks for `libvanedb_capi.so.<abi>` at
+load time. macOS dylibs record current and compatibility version
+`<VANEDB_RS_ABI_VERSION>.0.0`, so the previously disabled compatibility
+check now runs: a consumer linked against that version refuses a library
+whose compatibility version is lower. dyld does not refuse a higher
+compatibility version. This does not protect binaries built against earlier
+releases. Swapping a library in place under the same recorded identity is
+still unsafe; bumping `VANEDB_RS_ABI_VERSION` changes the identity (#303).
 
 **Handles are 64-bit ids, not pointers.** Every `vanedb_rs_store`,
 `vanedb_rs_index` and `vanedb_rs_disk` is a `uint64_t` into a table owned by

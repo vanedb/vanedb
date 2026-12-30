@@ -73,15 +73,35 @@ def elf_soname(library):
     return match.group(1) if match else None
 
 
+def macho_version(value):
+    return f"{(value >> 16) & 0xFFFF}.{(value >> 8) & 0xFF}.{value & 0xFF}"
+
+
 def macho_dylib_versions(library):
-    details = subprocess.check_output(["otool", "-l", str(library)], text=True)
-    match = re.search(
-        r"cmd LC_ID_DYLIB\n(?:.*\n)*?\s+current version ([0-9.]+)\n\s+compatibility version ([0-9.]+)",
-        details,
-    )
-    if not match:
+    """Read LC_ID_DYLIB current and compatibility versions from the Mach-O."""
+    data = Path(library).read_bytes()
+    if len(data) < 32:
         return None, None
-    return match.group(1), match.group(2)
+    magic = struct.unpack_from("<I", data, 0)[0]
+    if magic == 0xFEEDFACF:
+        header_size = 32
+    elif magic == 0xFEEDFACE:
+        header_size = 28
+    else:
+        return None, None
+    ncmds = struct.unpack_from("<I", data, 16)[0]
+    offset = header_size
+    for _ in range(ncmds):
+        if offset + 8 > len(data):
+            return None, None
+        cmd, cmdsize = struct.unpack_from("<II", data, offset)
+        if cmdsize < 8 or offset + cmdsize > len(data):
+            return None, None
+        if cmd == 0xD and cmdsize >= 24:
+            current, compatibility = struct.unpack_from("<II", data, offset + 16)
+            return macho_version(current), macho_version(compatibility)
+        offset += cmdsize
+    return None, None
 
 
 def dotted_version(value):
@@ -110,6 +130,10 @@ def check_shared_identity(library, abi_version):
                 f"expected {expected}/{expected}"
             )
         print(f"{library.name}: current version {current}, compatibility version {compatibility}")
+        details = subprocess.check_output(["otool", "-l", str(library)], text=True)
+        block = re.search(r"cmd LC_ID_DYLIB\n(?:.*\n){0,8}", details)
+        if block:
+            print(block.group(0).rstrip())
         return
 
 

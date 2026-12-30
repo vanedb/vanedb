@@ -351,6 +351,27 @@ class SharedLibraryIdentity(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 package_capi.check_shared_identity(matched, 2)
 
+    def macho_with_versions(self, current, compatibility):
+        name = b"@rpath/libvanedb_capi.dylib\0"
+        cmdsize = (24 + len(name) + 7) & ~7
+        name = name.ljust(cmdsize - 24, b"\0")
+        header = struct.pack("<IiiIIIII", 0xFEEDFACF, 0x01000007, 3, 6, 1, cmdsize, 0, 0)
+        command = struct.pack("<IIIIII", 0xD, cmdsize, 24, 0, current, compatibility) + name
+        return header + command
+
+    def packed_version(self, text):
+        major, minor, patch = (int(part) for part in text.split("."))
+        return (major << 16) | (minor << 8) | patch
+
+    def test_macho_parser_reads_id_dylib_versions(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            library = Path(temporary) / "libvanedb_capi.dylib"
+            library.write_bytes(self.macho_with_versions(0, 0))
+            self.assertEqual(package_capi.macho_dylib_versions(library), ("0.0.0", "0.0.0"))
+            library.write_bytes(self.macho_with_versions(
+                self.packed_version("1.0.0"), self.packed_version("1.0.0")))
+            self.assertEqual(package_capi.macho_dylib_versions(library), ("1.0.0", "1.0.0"))
+
     def test_macos_rejects_a_zero_or_mismatched_compatibility_version(self):
         if sys.platform != "darwin":
             self.skipTest("Mach-O compatibility version is a macOS packaging check")
