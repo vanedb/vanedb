@@ -58,6 +58,61 @@ def version_tuple(value):
     return tuple(int(part) for part in value.split("."))
 
 
+def header_abi_version(header=None):
+    text = header if header is not None else (
+        ROOT / "vanedb-capi/include/vanedb_rs_capi.h").read_text(encoding="utf-8")
+    match = re.search(r"^#define VANEDB_RS_ABI_VERSION (\d+)$", text, re.MULTILINE)
+    if not match:
+        raise SystemExit("the header does not define VANEDB_RS_ABI_VERSION")
+    return int(match.group(1))
+
+
+def elf_soname(library):
+    details = subprocess.check_output(["readelf", "-d", str(library)], text=True)
+    match = re.search(r"\(SONAME\)\s+Library soname: \[([^\]]+)\]", details)
+    return match.group(1) if match else None
+
+
+def macho_dylib_versions(library):
+    details = subprocess.check_output(["otool", "-l", str(library)], text=True)
+    match = re.search(
+        r"cmd LC_ID_DYLIB\n(?:.*\n)*?\s+current version ([0-9.]+)\n\s+compatibility version ([0-9.]+)",
+        details,
+    )
+    if not match:
+        return None, None
+    return match.group(1), match.group(2)
+
+
+def dotted_version(value):
+    parts = [int(part) for part in value.split(".")]
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts[:3])
+
+
+def check_shared_identity(library, abi_version):
+    """Fail a shared library whose loader identity does not match the ABI."""
+    if sys.platform == "linux":
+        expected = f"libvanedb_capi.so.{abi_version}"
+        actual = elf_soname(library)
+        if actual != expected:
+            raise SystemExit(f"{library.name} SONAME is {actual!r}, expected {expected}")
+        print(f"{library.name}: SONAME {actual}")
+        return
+    if sys.platform == "darwin":
+        expected = f"{abi_version}.0.0"
+        current, compatibility = macho_dylib_versions(library)
+        if current is None or dotted_version(current) != dotted_version(expected) \
+                or dotted_version(compatibility) != dotted_version(expected):
+            raise SystemExit(
+                f"{library.name} current/compatibility version is {current}/{compatibility}, "
+                f"expected {expected}/{expected}"
+            )
+        print(f"{library.name}: current version {current}, compatibility version {compatibility}")
+        return
+
+
 def inspect_elf(library, architecture, objdump="objdump"):
     header = library.read_bytes()[:20]
     expected = 62 if architecture == "x86_64" else 183
@@ -203,10 +258,7 @@ def render(template, **values):
 
 
 def write_package_files(package, version, native):
-    header = (ROOT / "vanedb-capi/include/vanedb_rs_capi.h").read_text(encoding="utf-8")
-    abi_version = re.search(r"^#define VANEDB_RS_ABI_VERSION (\d+)$", header, re.MULTILINE)
-    if not abi_version:
-        raise SystemExit("the header does not define VANEDB_RS_ABI_VERSION")
+    abi_version = header_abi_version()
     core = version.split("-", 1)[0]
     major, minor, _patch = core.split(".")
     names = LIBRARIES[sys.platform]
@@ -217,7 +269,7 @@ def write_package_files(package, version, native):
     cmake_dir = package / "lib/cmake/vanedb"
     cmake_dir.mkdir(parents=True)
     (cmake_dir / "vanedbConfig.cmake").write_text(
-        render("vanedbConfig.cmake.in", VERSION=version, ABI_VERSION=abi_version.group(1)), encoding="utf-8")
+        render("vanedbConfig.cmake.in", VERSION=version, ABI_VERSION=abi_version), encoding="utf-8")
     (cmake_dir / "vanedbConfigVersion.cmake").write_text(
         render("vanedbConfigVersion.cmake.in", VERSION_CORE=core, VERSION_MAJOR=major, VERSION_MINOR=minor),
         encoding="utf-8")
@@ -535,6 +587,11 @@ def main():
             shutil.copy2(ROOT / "vanedb-capi" / relative, destination)
         shutil.copy2(ROOT / "LICENSE", package / "LICENSE")
         write_package_files(package, version, native)
+        abi_version = header_abi_version()
+        if sys.platform == "linux":
+            # extractall materializes zip symlink payloads as regular files.
+            shutil.copy2(shared, package / "lib" / f"libvanedb_capi.so.{abi_version}")
+        check_shared_identity(shared, abi_version)
         requirements = compatibility(shared, args.platform, native)
         (package / "compatibility.json").write_text(json.dumps(requirements, indent=2) + "\n")
         with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as output:

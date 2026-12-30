@@ -396,7 +396,9 @@ jobs:
       # Linux x86-64 archive (0.1.1 is the first): the header's prototypes,
       # diffed against the archive's header, fail on a removed or changed
       # signature; abidiff on the stripped .so sees the dynamic symbol table
-      # only, so it fails on a removed symbol and nothing else. A baseline at
+      # only, so it fails on a removed symbol and nothing else. SONAME is
+      # ignored here and checked by packaging against VANEDB_RS_ABI_VERSION.
+      # A baseline at
       # another VANEDB_RS_ABI_VERSION is an intentional break: reported,
       # passed with a notice. Same version: both layers must be clean. The
       # procedure is documented in vanedb-capi/README.md.

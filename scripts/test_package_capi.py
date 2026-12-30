@@ -327,5 +327,48 @@ class PackagingDiagnostics(unittest.TestCase):
         self.check_consumer_results(packaged_fails=False, control_fails=False)
 
 
+class SharedLibraryIdentity(unittest.TestCase):
+    def compile_linux_shared(self, directory, soname=None):
+        source = directory / "empty.c"
+        source.write_text("void vanedb_identity_probe(void) {}\n")
+        library = directory / "libvanedb_capi.so"
+        command = ["cc", "-shared", "-fPIC", "-o", str(library), str(source)]
+        if soname is not None:
+            command[1:1] = [f"-Wl,-soname,{soname}"]
+        subprocess.run(command, check=True)
+        return library
+
+    def test_linux_rejects_a_missing_or_mismatched_soname(self):
+        if sys.platform != "linux":
+            self.skipTest("ELF SONAME is a Linux packaging check")
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            missing = self.compile_linux_shared(directory)
+            with self.assertRaises(SystemExit):
+                package_capi.check_shared_identity(missing, 1)
+            matched = self.compile_linux_shared(directory, "libvanedb_capi.so.1")
+            package_capi.check_shared_identity(matched, 1)
+            with self.assertRaises(SystemExit):
+                package_capi.check_shared_identity(matched, 2)
+
+    def test_macos_rejects_a_zero_or_mismatched_compatibility_version(self):
+        if sys.platform != "darwin":
+            self.skipTest("Mach-O compatibility version is a macOS packaging check")
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            source = directory / "empty.c"
+            source.write_text("void vanedb_identity_probe(void) {}\n")
+            library = directory / "libvanedb_capi.dylib"
+            subprocess.run(["cc", "-dynamiclib", "-o", str(library), str(source)], check=True)
+            with self.assertRaises(SystemExit):
+                package_capi.check_shared_identity(library, 1)
+            subprocess.run(["cc", "-dynamiclib", "-current_version", "1.0.0",
+                            "-compatibility_version", "1.0.0", "-o", str(library), str(source)],
+                           check=True)
+            package_capi.check_shared_identity(library, 1)
+            with self.assertRaises(SystemExit):
+                package_capi.check_shared_identity(library, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

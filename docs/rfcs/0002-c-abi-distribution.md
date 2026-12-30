@@ -42,6 +42,13 @@ only the installed layout.
 - `VANEDB_RS_ABI_VERSION` integer macro and `uint32_t vanedb_rs_abi_version(void)`.
   Bumped only on an incompatible change. `VANEDB_RS_VERSION` stays as the
   semver string.
+- Shared-library loader identity tied to that integer: Linux `SONAME`
+  `libvanedb_capi.so.<VANEDB_RS_ABI_VERSION>`, with the archive carrying that
+  filename beside `libvanedb_capi.so`; macOS `current_version` and
+  `compatibility_version` `<VANEDB_RS_ABI_VERSION>.0.0`. Packaging fails an
+  archive whose identity does not match the header. This cannot protect
+  binaries linked against earlier releases, which recorded no `SONAME` and
+  compatibility version 0.0.0 (#303).
 - Handles become integers. Every `vanedb_rs_store*`, `vanedb_rs_index*` and
   `vanedb_rs_disk*` value crossing the boundary is a `uint64_t` id looked up
   in a process-wide table, not a pointer from `Box::into_raw`. An unknown,
