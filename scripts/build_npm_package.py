@@ -244,6 +244,12 @@ def main() -> None:
                 '= "string")]. That loses the compile-time check for every '
                 "TypeScript consumer, permanently."
             )
+    if not re.search(r"beamCapped\s*:\s*boolean", declarations) and not re.search(
+        r"get beamCapped\(\)\s*:\s*boolean", declarations
+    ):
+        raise SystemExit(
+            "index.d.ts no longer declares SearchResults.beamCapped as boolean"
+        )
 
     for doc in ("README.md", "LICENSE"):
         shutil.copy2(CRATE / doc, out / doc)

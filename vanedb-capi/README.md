@@ -340,7 +340,10 @@ Raise `ef_search` on the call to improve the recall of results that already
 fill `k` — on the order of `k` divided by the fraction of ids the filter
 accepts — since the cap does not improve results that already fill `k`.
 Raise the cap when a selective filter returns fewer than `k` results at the
-default. Measured recall at several selectivities is in
+default. `vanedb_rs_index_search_filtered_ex2` takes the `_ex` arguments plus
+a `bool *beam_capped` out-flag: it is written `true` when the result is
+shorter than `k` and the filter matches more live ids than were returned.
+Measured recall at several selectivities is in
 [the 0.2.0 validation record](https://github.com/vanedb/vanedb/blob/main/docs/release/0.2.0-filtered-search-validation.md#recall-on-real-embeddings).
 
 ### Calling from Python with ctypes
