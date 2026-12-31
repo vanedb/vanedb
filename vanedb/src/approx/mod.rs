@@ -49,6 +49,23 @@ mod storage;
 
 pub use filter::Filter;
 
+/// Hits from an [`ApproxIndex`] search, plus whether a filtered beam stopped
+/// before it found every match it had room for.
+///
+/// A result that holds every live id the filter matches reports
+/// [`beam_capped`](Self::beam_capped) as `false` however short it is, and so
+/// do unfiltered searches and exact scans. The flag lives here rather than on
+/// [`SearchResult`] so the per-hit layout stays unchanged.
+#[derive(Debug, Clone)]
+pub struct FilteredSearch {
+    /// Nearest matches, nearest first.
+    pub results: Vec<SearchResult>,
+    /// `true` when the result is shorter than `k` and the filter matches more
+    /// live ids than were returned. Raising `ef_search` or `max_ef_search`
+    /// can recover them.
+    pub beam_capped: bool,
+}
+
 // Versioned thread-local visited tracker. `marks[i] == epoch` means visited;
 // the epoch is bumped each `search_layer` call, so the per-search work stays
 // O(visited) instead of O(N) (which a fresh-bitmap-per-call or HashSet
@@ -757,13 +774,43 @@ impl ApproxIndex {
         k: usize,
         params: &SearchParams<'_>,
     ) -> Result<Vec<SearchResult>> {
+        Ok(self.search_graph(query, k, params, false)?.0)
+    }
+
+    /// [`search_with`](Self::search_with) returning a [`FilteredSearch`].
+    ///
+    /// When a filter is present and the result is shorter than `k`,
+    /// [`FilteredSearch::beam_capped`] is `true` if the filter matches more
+    /// live ids than were returned, including when it matches fewer than `k`.
+    /// Raise `ef_search` or `max_ef_search` in that case. The search itself
+    /// does not widen past `max_ef_search`.
+    pub fn search_filtered(
+        &self,
+        query: &[f32],
+        k: usize,
+        params: &SearchParams<'_>,
+    ) -> Result<FilteredSearch> {
+        let (results, beam_capped) = self.search_graph(query, k, params, true)?;
+        Ok(FilteredSearch {
+            results,
+            beam_capped,
+        })
+    }
+
+    fn search_graph(
+        &self,
+        query: &[f32],
+        k: usize,
+        params: &SearchParams<'_>,
+        report_cap: bool,
+    ) -> Result<(Vec<SearchResult>, bool)> {
         validate_query(query, self.dim, k)?;
         if let Some(ref filter) = params.filter {
             filter.validate()?;
         }
         let inner = self.inner.read();
         if inner.count == 0 {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), false));
         }
 
         let mut curr = inner.entry_point.unwrap();
@@ -819,7 +866,7 @@ impl ApproxIndex {
             // including in valid legacy files. Keep loaded topology intact
             // and scan live slots with bounded top-k at this explicit limit.
             if current_ef >= inner.count {
-                return Ok(crate::flat::topk::select(
+                let results = crate::flat::topk::select(
                     (0..inner.count)
                         .filter(|&iid| !inner.deleted[iid])
                         .filter(|&iid| {
@@ -834,7 +881,8 @@ impl ApproxIndex {
                             )
                         }),
                     k,
-                ));
+                );
+                return Ok((results, false));
             }
             let (top, visited_count) = search_layer(
                 &inner.vectors,
@@ -863,7 +911,15 @@ impl ApproxIndex {
                     .collect();
                 results.sort();
                 results.truncate(k);
-                return Ok(results);
+                // Compare against what was returned, not against `k`: nine
+                // matches and an empty result is a beam that gave up, even
+                // though nine could never have filled `k = 10`.
+                let beam_capped = report_cap
+                    && results.len() < k
+                    && filter
+                        .as_ref()
+                        .is_some_and(|f| live_matches_at_least(&inner, f, results.len() + 1));
+                return Ok((results, beam_capped));
             }
             // Beam widening: double beam up to max_ef_search
             current_ef = current_ef.saturating_mul(2).min(max_ef);
@@ -1090,6 +1146,43 @@ impl std::fmt::Debug for ApproxIndexBuilder {
             .field("seed", &self.seed)
             .finish()
     }
+}
+
+fn live_matches_at_least(inner: &Inner, filter: &Filter<'_>, n: usize) -> bool {
+    let mut matched = 0usize;
+    match filter {
+        Filter::Allow(ids) => {
+            for &id in *ids {
+                if inner.id_map.contains_key(&id) {
+                    matched += 1;
+                    if matched >= n {
+                        return true;
+                    }
+                }
+            }
+        }
+        Filter::Deny(ids) => {
+            for iid in 0..inner.count {
+                if !inner.deleted[iid] && ids.binary_search(&inner.ext_ids[iid]).is_err() {
+                    matched += 1;
+                    if matched >= n {
+                        return true;
+                    }
+                }
+            }
+        }
+        Filter::Predicate(pred) => {
+            for iid in 0..inner.count {
+                if !inner.deleted[iid] && pred(inner.ext_ids[iid]) {
+                    matched += 1;
+                    if matched >= n {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
 }
 
 /// Level-generation constant, derived entirely from `m`.

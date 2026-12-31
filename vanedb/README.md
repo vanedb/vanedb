@@ -65,7 +65,9 @@ As a rule of thumb, set `ef_search` on the order of `k` divided by the
 fraction of ids the filter accepts, and leave `max_ef_search` at its default
 of four times the beam, or raise it if results still fall short of `k`.
 Raising only the cap does not improve the quality of results that already
-fill `k`, because widening stops there.
+fill `k`, because widening stops there. `search_filtered` returns the same
+hits plus `beam_capped`, which is true when a filtered result is shorter
+than `k` and the filter matches more live ids than were returned.
 Measured recall at several selectivities is in
 [the 0.2.0 validation record](https://github.com/vanedb/vanedb/blob/main/docs/release/0.2.0-filtered-search-validation.md#recall-on-real-embeddings).
 

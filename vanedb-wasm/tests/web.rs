@@ -1037,6 +1037,81 @@ fn filtered_search_retries_up_to_default_and_explicit_beam_caps() {
     );
 }
 
+fn splitmix_unit(state: &mut u64) -> f32 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    ((z ^ (z >> 31)) >> 40) as f32 / (1u64 << 24) as f32
+}
+
+#[wasm_bindgen_test]
+fn filtered_search_reports_beam_capped_on_the_pinned_l2_fixture() {
+    const N: usize = 20_000;
+    const DIM: usize = 32;
+    const K: usize = 10;
+    let mut state = 42u64;
+    let vectors: Vec<f32> = (0..N * DIM).map(|_| splitmix_unit(&mut state)).collect();
+    let index = WasmIndex::new(
+        &JsValue::from(DIM as f64),
+        &JsValue::from_str("l2"),
+        &JsValue::from(N as f64),
+        &JsValue::from(16.0),
+        &JsValue::from(200.0),
+        Some(JsValue::from(42.0)),
+    )
+    .unwrap();
+    index
+        .add_batch(&(0..N as u64).collect::<Vec<_>>(), &v(&vectors))
+        .unwrap();
+    let allowed: Vec<u64> = (0..N as u64).step_by(500).collect();
+    let small: Vec<u64> = allowed.iter().copied().take(5).collect();
+    let options = |ids: &[u64], ef: Option<f64>| {
+        let opts = js_sys::Object::new();
+        let allow = js_sys::Array::new();
+        for &id in ids {
+            allow.push(&JsValue::from(id));
+        }
+        js_sys::Reflect::set(&opts, &"allow".into(), &allow).unwrap();
+        if let Some(ef) = ef {
+            js_sys::Reflect::set(&opts, &"efSearch".into(), &ef.into()).unwrap();
+        }
+        JsValue::from(opts)
+    };
+    let mut query_state = 0xC0FF_EE00_D15E_A5E5u64;
+    let mut small_short = 0usize;
+    for _ in 0..200 {
+        let query: Vec<f32> = (0..DIM).map(|_| splitmix_unit(&mut query_state)).collect();
+        let found = index
+            .search(
+                &v(&query),
+                &JsValue::from(K as f64),
+                Some(options(&allowed, None)),
+            )
+            .unwrap();
+        assert_eq!(found.beam_capped(), found.length() < K);
+        let few = index
+            .search(
+                &v(&query),
+                &JsValue::from(K as f64),
+                Some(options(&small, None)),
+            )
+            .unwrap();
+        assert_eq!(few.beam_capped(), few.length() < small.len());
+        small_short += usize::from(few.beam_capped());
+        let filled = index
+            .search(
+                &v(&query),
+                &JsValue::from(K as f64),
+                Some(options(&allowed, Some(500.0))),
+            )
+            .unwrap();
+        assert_eq!(filled.length(), K);
+        assert!(!filled.beam_capped());
+    }
+    assert!(small_short > 0);
+}
+
 /// Every engine failure throws an `Error` whose `code` mirrors the C ABI's
 /// status name (#262), so a caller can branch without matching the message.
 #[wasm_bindgen_test]
