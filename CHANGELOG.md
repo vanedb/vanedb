@@ -9,6 +9,17 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html); until
 
 ## [Unreleased]
 
+### Added
+
+- Filtered `ApproxIndex` search reports `beam_capped` on the result
+  container: Rust `ApproxIndex::search_filtered`, Python
+  `SearchResults.beam_capped`, WebAssembly `SearchResults.beamCapped`, and
+  C `vanedb_rs_index_search_filtered_ex2`. The flag is `true` when the
+  result is shorter than `k` and the filter matches more live ids than were
+  returned. Raise `ef_search` or `max_ef_search` in that case. Python
+  `ApproxIndex.search` now returns `SearchResults`, a `list` subclass, so
+  code written for the plain list keeps working (#304).
+
 ### Changed
 
 - `@vanedb/wasm` declares `engines.node >= 22`. Pull-request CI and the

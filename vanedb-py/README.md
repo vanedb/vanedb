@@ -159,8 +159,10 @@ of four times the beam, or raise it if results still fall short of `k`;
 raising only the cap does not improve results that already fill `k`. In one
 20,000-vector L2 experiment at 0.2% selectivity and `k = 10`, the defaults
 under-filled 180 of 200 queries. This is workload-specific, not a universal
-threshold; short results are a tuning signal, not proof that fewer matches
-exist (#304).
+threshold. `ApproxIndex.search` returns `SearchResults`, a `list` with a
+`beam_capped` attribute: it is true when a filtered result is shorter than
+`k` and the filter matches more live ids than were returned. Raise
+`ef_search` or `max_ef_search` in that case (#304).
 Measured recall at
 several selectivities is in
 [the 0.2.0 validation record](https://github.com/vanedb/vanedb/blob/main/docs/release/0.2.0-filtered-search-validation.md#recall-on-real-embeddings).

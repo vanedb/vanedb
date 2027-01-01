@@ -38,6 +38,9 @@ int main(void) {
         0, 0, 0, 0, &id, &distance);
     (void)vanedb_rs_index_search_filtered(h, &query, 1, 0, filter, &selected,
         0, 0, 0, 0, &id, &distance);
+    bool beam_capped = false;
+    (void)vanedb_rs_index_search_filtered_ex2(h, &query, 1, 0, 0, filter, &selected,
+        0, 0, 0, 0, &id, &distance, &beam_capped);
     (void)vanedb_rs_disk_search_filtered(d, &query, 1, filter, &selected,
         0, 0, 0, 0, &id, &distance);
     (void)vanedb_rs_handle_count();
