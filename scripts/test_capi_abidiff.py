@@ -169,6 +169,13 @@ class Verdict(unittest.TestCase):
     def test_abidiff_not_run_is_not_a_failure_by_itself(self):
         self.assertEqual(capi_abidiff.verdict(1, 1, self.CLEAN, None)[0], 0)
 
+    def test_abidiff_ignores_soname_because_packaging_checks_it(self):
+        with patch.object(capi_abidiff.shutil, "which", return_value="/usr/bin/abidiff"), \
+                patch.object(capi_abidiff.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            self.assertEqual(capi_abidiff.run_abidiff(Path("baseline.so"), Path("current.so")), 0)
+            self.assertIn("--ignore-soname", run.call_args[0][0])
+
 
 class GeneratedHeaderGate(unittest.TestCase):
     """Use real generated declarations and the archive/main verdict path.

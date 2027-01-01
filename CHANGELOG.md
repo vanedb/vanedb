@@ -37,6 +37,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html); until
 
 ### Fixed
 
+- C ABI shared libraries carry a versioned ELF `SONAME` and a macOS
+  compatibility version derived from `VANEDB_RS_ABI_VERSION`, so a later ABI
+  bump can be refused at load time. Linux archives also ship
+  `libvanedb_capi.so.<abi>` beside `libvanedb_capi.so` (#303).
 - Conflicting search filters now raise Python `InvalidParameterError` and a
   WebAssembly `Error` whose `code` is `ERR_INVALID_PARAMETER`.
   `InvalidParameterError` is still a `ValueError`, so `except ValueError`

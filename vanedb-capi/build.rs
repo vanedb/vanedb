@@ -1,6 +1,33 @@
+fn abi_version(crate_dir: &str) -> u32 {
+    let src = std::fs::read_to_string(format!("{crate_dir}/src/lib.rs"))
+        .expect("failed to read src/lib.rs");
+    for line in src.lines() {
+        if let Some(rest) = line
+            .trim()
+            .strip_prefix("pub const VANEDB_RS_ABI_VERSION: u32 = ")
+        {
+            return rest
+                .trim_end_matches(';')
+                .trim()
+                .parse()
+                .expect("VANEDB_RS_ABI_VERSION must be an integer");
+        }
+    }
+    panic!("src/lib.rs does not define VANEDB_RS_ABI_VERSION");
+}
+
 fn main() {
     let crate_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let abi_version = abi_version(&crate_dir);
+
+    if target_os == "linux" {
+        println!("cargo:rustc-link-arg-cdylib=-Wl,-soname,libvanedb_capi.so.{abi_version}");
+    }
+    if target_os == "macos" {
+        println!("cargo:rustc-link-arg-cdylib=-Wl,-current_version,{abi_version}.0.0");
+        println!("cargo:rustc-link-arg-cdylib=-Wl,-compatibility_version,{abi_version}.0.0");
+    }
 
     if target_os == "android" {
         // NDK r26 (used in CI) needs explicit alignment for Android 15's

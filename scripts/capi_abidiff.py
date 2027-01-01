@@ -14,11 +14,12 @@ Two layers, because neither alone sees enough:
    PR: against the 0.1.1 library, stripped, abidiff reports "0 Removed,
    0 Changed" although every handle parameter changed from a pointer to
    `uint64_t`; a debug build of both sides reports 47 changed.
-2. abidiff (libabigail) on the ELF, `--no-added-syms`. Without debug info it
-   compares the dynamic symbol tables, so it detects a removed symbol and
-   nothing else; `--no-added-syms` also hides additions. It stays as the
-   binary-level check that a symbol the header declares has not vanished
-   from the library.
+2. abidiff (libabigail) on the ELF, `--no-added-syms --ignore-soname`. Without
+   debug info it compares the dynamic symbol tables, so it detects a removed
+   symbol and nothing else; `--no-added-syms` also hides additions.
+   `--ignore-soname` leaves the ELF `SONAME` to packaging, which requires
+   `libvanedb_capi.so.<VANEDB_RS_ABI_VERSION>`. It stays as the binary-level
+   check that a symbol the header declares has not vanished from the library.
 
 `VANEDB_RS_ABI_VERSION` keys the verdict. A baseline whose header carries a
 lower version, or none (0.1.1 predates the macro and counts as 0), is an
@@ -197,8 +198,8 @@ def print_diff(diff):
 def run_abidiff(baseline_so, current_so):
     if not shutil.which("abidiff"):
         raise SystemExit("abidiff is not installed (apt: abigail-tools)")
-    command = ["abidiff", "--no-added-syms", "--headers-dir2", str(CURRENT_HEADER.parent),
-               str(baseline_so), str(current_so)]
+    command = ["abidiff", "--no-added-syms", "--ignore-soname", "--headers-dir2",
+               str(CURRENT_HEADER.parent), str(baseline_so), str(current_so)]
     print("+", " ".join(command), flush=True)
     # Exit status is a bit set: 4 = ABI change, 8 = incompatible change,
     # 1/2 = error or usage. Any nonzero fails under the same ABI version.

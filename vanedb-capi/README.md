@@ -67,6 +67,7 @@ library requirements remain in the archive's `compatibility.json`.
 ```
 include/vanedb_rs_capi.h        the header; VANEDB_RS_ABI_VERSION and VANEDB_RS_VERSION
 lib/libvanedb_capi.{so,dylib}   shared library, stripped, exports only vanedb_rs_*
+lib/libvanedb_capi.so.N         Linux only: copy of the `.so`, named for the SONAME
 lib/libvanedb_capi.a            static library (vanedb_capi.lib and vanedb_capi.dll.lib on Windows)
 lib/cmake/vanedb/               find_package(vanedb): targets vanedb::shared and vanedb::static
 lib/pkgconfig/vanedb.pc         pkg-config --cflags --libs vanedb
@@ -192,17 +193,25 @@ and `vanedb_rs_version()` carry the semver string alongside.
 
 **The guard protects consumers that call it, not binaries built before it
 existed.** A program compiled against the 0.1.1 header and started against
-the 0.2.0 shared library without recompiling does not fail: the shipped
-Linux libraries carry no `SONAME`, the macOS dylibs record compatibility
+the 0.2.0 shared library without recompiling does not fail: those releases
+shipped Linux libraries with no `SONAME` and macOS dylibs with compatibility
 version 0.0.0, and a pointer and a `uint64_t` are passed identically on every
 supported platform, so the loader accepts the library and every call happens
 to work. A 0.1.1 binary cannot call `vanedb_rs_abi_version()`, which its
-header never declared. Recompiling against the new header is mandatory;
-swapping the `.so`, `.dylib` or `.dll` in place is neither detected nor safe,
-and the next incompatible change may not be representation-compatible by
-accident (#303). A versioned link identity tied to `VANEDB_RS_ABI_VERSION`
-would let the loader refuse a future break; it is not in place, and it would
-protect only from the release that ships it onward.
+header never declared. Recompiling against the new header is mandatory.
+
+From the release that ships this change, Linux shared libraries carry
+`SONAME` `libvanedb_capi.so.<VANEDB_RS_ABI_VERSION>`, and the archive also
+ships that filename so the loader can find the library. `-lvanedb_capi` and
+the CMake and pkg-config files still open `libvanedb_capi.so`. A binary
+linked against one ABI version then looks for `libvanedb_capi.so.<abi>` at
+load time. macOS dylibs record current and compatibility version
+`<VANEDB_RS_ABI_VERSION>.0.0`, so the previously disabled compatibility
+check now runs: a consumer linked against that version refuses a library
+whose compatibility version is lower. dyld does not refuse a higher
+compatibility version. This does not protect binaries built against earlier
+releases. Swapping a library in place under the same recorded identity is
+still unsafe; bumping `VANEDB_RS_ABI_VERSION` changes the identity (#303).
 
 **Handles are 64-bit ids, not pointers.** Every `vanedb_rs_store`,
 `vanedb_rs_index` and `vanedb_rs_disk` is a `uint64_t` into a table owned by
@@ -450,11 +459,13 @@ two layers, because neither alone sees enough:
    the same way, and fails on any removed or changed prototype; an added one
    passes, which is the header's rule. This is the layer that sees a changed
    signature.
-2. **abidiff** (libabigail) on `lib/libvanedb_capi.so`, `--no-added-syms`.
-   The shipped library carries no DWARF (the `capi` profile inherits
-   `release`, and the packaged copy is stripped), so abidiff compares the
-   dynamic symbol tables only: it detects a removed symbol and nothing else,
-   and `--no-added-syms` hides additions too. Measured on this branch
+2. **abidiff** (libabigail) on `lib/libvanedb_capi.so`, `--no-added-syms
+   --ignore-soname`. The shipped library carries no DWARF (the `capi` profile
+   inherits `release`, and the packaged copy is stripped), so abidiff compares
+   the dynamic symbol tables only: it detects a removed symbol and nothing
+   else, and `--no-added-syms` hides additions too. `--ignore-soname` leaves
+   the ELF `SONAME` to packaging, which requires
+   `libvanedb_capi.so.<VANEDB_RS_ABI_VERSION>`. Measured on this branch
    against the 0.1.1 library: stripped, "0 Removed, 0 Changed" although
    every handle parameter changed from a pointer to `uint64_t`; with debug
    info on both sides, "0 Removed, 47 Changed", exit 4. It stays as the

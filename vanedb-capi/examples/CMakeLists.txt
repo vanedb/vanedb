@@ -13,6 +13,16 @@ else()
 endif()
 set(VANEDB_LIBRARY_DIR "${default_library_dir}"
     CACHE PATH "Directory containing the built Rust C ABI library")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../include/vanedb_rs_capi.h" _vanedb_abi_line
+         REGEX "^#define VANEDB_RS_ABI_VERSION ")
+    list(GET _vanedb_abi_line 0 _vanedb_abi_line)
+    string(REGEX REPLACE "^#define VANEDB_RS_ABI_VERSION ([0-9]+)$" "\\1" _vanedb_abi "${_vanedb_abi_line}")
+    set(_vanedb_soname "${VANEDB_LIBRARY_DIR}/libvanedb_capi.so.${_vanedb_abi}")
+    if(EXISTS "${VANEDB_LIBRARY_DIR}/libvanedb_capi.so" AND NOT EXISTS "${_vanedb_soname}")
+        file(CREATE_LINK "libvanedb_capi.so" "${_vanedb_soname}" SYMBOLIC)
+    endif()
+endif()
 add_library(vanedb_runtime SHARED IMPORTED)
 set_target_properties(vanedb_runtime PROPERTIES
     IMPORTED_LOCATION "${VANEDB_LIBRARY_DIR}/${CMAKE_SHARED_LIBRARY_PREFIX}vanedb_capi${CMAKE_SHARED_LIBRARY_SUFFIX}"
