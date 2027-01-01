@@ -19,8 +19,11 @@ jobs:
   claude-review:
     # Dependabot and fork PRs cannot access the OAuth secret. Skip them instead
     # of teaching maintainers to ignore a permanent red review check (#33).
+    # The action also refuses a bot's push to a Dependabot PR, such as Cursor's
+    # on #417. A person's push to one is still reviewed.
     if: >-
       github.actor != 'dependabot[bot]' &&
+      !(github.event.pull_request.user.login == 'dependabot[bot]' && endsWith(github.actor, '[bot]')) &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 30
