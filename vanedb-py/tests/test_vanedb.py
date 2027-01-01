@@ -206,6 +206,7 @@ def test_public_surface_is_declared():
         "Metric",
         "FlatIndex",
         "ApproxIndex",
+        "SearchResults",
         "DiskIndex",
         "DiskIndexBuilder",
         "VaneError",

@@ -10,7 +10,7 @@ use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyDict, PyTuple, PyType};
 use pyo3::Borrowed;
 
-use ::vanedb::approx::{ApproxIndex, Filter, SearchParams};
+use ::vanedb::approx::{ApproxIndex, Filter, FilteredSearch, SearchParams};
 use ::vanedb::distance::Metric;
 use ::vanedb::flat::{FlatIndex, SearchResult};
 use ::vanedb::VaneError;
@@ -508,6 +508,29 @@ fn extract_py_filter<'a>(
     Ok(PyFilterHolder::None)
 }
 
+/// `vanedb.SearchResults`, looked up once and at first use, as `Metric` is:
+/// the package's `__init__` defines it after importing this extension.
+static SEARCH_RESULTS: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
+
+/// Hits as a `vanedb.SearchResults`. That class is a real `list` subclass, so
+/// slicing, concatenation, `json.dumps` and `isinstance(hits, list)` keep
+/// working for callers written against the plain list this used to return.
+fn search_results(py: Python<'_>, found: FilteredSearch) -> PyResult<Bound<'_, PyAny>> {
+    let hits: Vec<(u64, f32)> = found
+        .results
+        .into_iter()
+        .map(|r| (r.id, r.distance))
+        .collect();
+    SEARCH_RESULTS
+        .get_or_try_init(py, || {
+            py.import("vanedb")?
+                .getattr("SearchResults")
+                .map(|class| class.unbind())
+        })?
+        .bind(py)
+        .call1((hits, found.beam_capped))
+}
+
 fn run_search_with_filter<T>(
     py: Python<'_>,
     index: &T,
@@ -539,6 +562,36 @@ fn run_search_with_filter<T>(
         }
     };
     Ok(results.into_iter().map(|r| (r.id, r.distance)).collect())
+}
+
+fn run_approx_search<T>(
+    py: Python<'_>,
+    index: &T,
+    py_filter: &PyFilterHolder<'_>,
+    base_params: SearchParams<'_>,
+    search_fn: impl Fn(&SearchParams<'_>) -> ::vanedb::Result<FilteredSearch> + Send + Sync,
+) -> PyResult<FilteredSearch> {
+    reject_reentry(index)?;
+    match py_filter {
+        PyFilterHolder::None => py.detach(|| search_fn(&base_params)).map_err(to_pyerr),
+        PyFilterHolder::Allow(ids) => {
+            let params = base_params.clone().filter(Filter::Allow(ids));
+            py.detach(|| search_fn(&params)).map_err(to_pyerr)
+        }
+        PyFilterHolder::Deny(ids) => {
+            let params = base_params.clone().filter(Filter::Deny(ids));
+            py.detach(|| search_fn(&params)).map_err(to_pyerr)
+        }
+        PyFilterHolder::Predicate { predicate, error } => {
+            let params = base_params.filter(Filter::Predicate(predicate.as_ref()));
+            let _scope = PredicateScope::enter(index);
+            let result = py.detach(|| search_fn(&params));
+            if let Some(err) = error.lock().take() {
+                return Err(err);
+            }
+            result.map_err(to_pyerr)
+        }
+    }
 }
 
 fn check_batch_len(ids: &[u64], rows: usize) -> PyResult<()> {
@@ -856,9 +909,9 @@ impl PyIndex {
     /// max_ef_search limits beam widening, not the number of nodes visited.
     #[pyo3(signature = (query, k, *, ef_search=None, max_ef_search=None, filter=None, allow_ids=None, deny_ids=None))]
     #[allow(clippy::too_many_arguments)] // Public keyword-only search options.
-    fn search(
+    fn search<'py>(
         &self,
-        py: Python<'_>,
+        py: Python<'py>,
         query: &Bound<'_, PyAny>,
         #[pyo3(from_py_with = one_usize)] k: usize,
         ef_search: Option<&Bound<'_, PyAny>>,
@@ -866,7 +919,7 @@ impl PyIndex {
         filter: Option<&Bound<'_, PyAny>>,
         allow_ids: Option<&Bound<'_, PyAny>>,
         deny_ids: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Vec<(u64, f32)>> {
+    ) -> PyResult<Bound<'py, PyAny>> {
         let q = vec_f32(query)?;
         let ef = ef_search.map(one_usize).transpose()?;
         let max_ef = max_ef_search.map(one_usize).transpose()?;
@@ -880,9 +933,10 @@ impl PyIndex {
             base_params = base_params.max_ef_search(m);
         }
 
-        run_search_with_filter(py, self, &py_filter, base_params, |p| {
-            self.inner.search_with(&q, k, p)
-        })
+        let found = run_approx_search(py, self, &py_filter, base_params, |p| {
+            self.inner.search_filtered(&q, k, p)
+        })?;
+        search_results(py, found)
     }
 
     /// The vector stored under `id`, or `None` when no vector is stored under
@@ -1242,9 +1296,10 @@ fn vanedb(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // disagreed with the wheel's own metadata the first time the
     // version moved.
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
-    // `Metric` is defined in `python/vanedb/__init__.py` as an `enum.IntEnum`
-    // (see `PyMetric`), so it is not a class of this module. `__all__` below
-    // is what `__init__` star-imports, and it adds `Metric` itself.
+    // `Metric` (an `enum.IntEnum`, see `PyMetric`) and `SearchResults` (a
+    // `list`, see `search_results`) are defined in `python/vanedb/__init__.py`,
+    // so they are not classes of this module. `__all__` below is what
+    // `__init__` star-imports, and it adds those two itself.
     m.add_class::<PyStore>()?;
     m.add_class::<PyIndex>()?;
     m.add_class::<PyDiskStore>()?;

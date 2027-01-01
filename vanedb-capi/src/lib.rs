@@ -1156,6 +1156,80 @@ pub unsafe extern "C" fn vanedb_rs_index_search_filtered_ex(
     })
 }
 
+/// `vanedb_rs_index_search_filtered_ex` plus a `beam_capped` out-flag.
+///
+/// `beam_capped` is set to `true` when a filtered search returned fewer than
+/// `k` hits and the filter matches more live ids than were returned. Raise
+/// `ef_search` or `max_ef_search` in that case. Unfiltered calls, exact
+/// scans, and results that hold every match write `false`.
+///
+/// Every other argument, validation rule and failure code is exactly that of
+/// `vanedb_rs_index_search_filtered_ex`. On failure `beam_capped` is left
+/// untouched.
+///
+/// # Safety
+/// As for `vanedb_rs_index_search_filtered_ex`. `beam_capped` must point to a
+/// writable `bool`.
+#[no_mangle]
+pub unsafe extern "C" fn vanedb_rs_index_search_filtered_ex2(
+    h: vanedb_rs_index,
+    q: *const f32,
+    k: usize,
+    ef_search: usize,
+    max_ef_search: usize,
+    filter: vanedb_rs_filter_fn,
+    user_data: *mut std::ffi::c_void,
+    allow: *const u64,
+    allow_len: usize,
+    deny: *const u64,
+    deny_len: usize,
+    out_ids: *mut u64,
+    out_dists: *mut f32,
+    beam_capped: *mut bool,
+) -> usize {
+    guard(0, || {
+        let Some(idx) = index(h) else { return 0 };
+        if q.is_null() || out_ids.is_null() || out_dists.is_null() || beam_capped.is_null() {
+            return null_arg(0);
+        }
+        let query = slice::from_raw_parts(q, idx.dimension());
+
+        let mut closure = None;
+        let Ok(c_filter) = filter_from_args(
+            filter,
+            user_data,
+            allow,
+            allow_len,
+            deny,
+            deny_len,
+            &mut closure,
+        ) else {
+            return 0;
+        };
+        let mut params = if ef_search == 0 {
+            vanedb::SearchParams::new()
+        } else {
+            vanedb::SearchParams::new().ef_search(ef_search)
+        };
+        if max_ef_search != 0 {
+            params = params.max_ef_search(max_ef_search);
+        }
+        if let Some(f) = c_filter {
+            params = params.filter(f);
+        }
+
+        match idx.search_filtered(query, k, &params) {
+            Ok(found) => {
+                *beam_capped = found.beam_capped;
+                let n = write_results(&found.results, k, out_ids, out_dists);
+                clear_error();
+                n
+            }
+            Err(e) => fail(e, 0),
+        }
+    })
+}
+
 /// # Safety
 /// `path` must be a valid NUL-terminated C string.
 #[no_mangle]

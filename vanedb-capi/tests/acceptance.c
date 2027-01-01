@@ -90,6 +90,13 @@ static void exercise(uint32_t metric, const char *directory) {
     CHECK(vanedb_rs_index_search_filtered_ex(graph, vectors, 2, 16, 64,
         NULL, NULL, &ids[1], 1, NULL, 0, found, distances) == 1);
     CHECK(found[0] == ids[1]);
+    {
+        bool beam_capped = true;
+        CHECK(vanedb_rs_index_search_filtered_ex2(graph, vectors, 2, 16, 64,
+            NULL, NULL, &ids[1], 1, NULL, 0, found, distances, &beam_capped) == 1);
+        CHECK(found[0] == ids[1]);
+        CHECK(!beam_capped);
+    }
     CHECK(vanedb_rs_index_upsert(graph, ids[0], replacement) == 0);
     CHECK(vanedb_rs_index_remove(graph, ids[1]) == 0);
     CHECK(!vanedb_rs_index_contains(graph, ids[1]));
