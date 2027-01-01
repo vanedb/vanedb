@@ -471,7 +471,10 @@ jobs:
       - name: Test WASM in Chrome
         env:
           WASM_BINDGEN_USE_BROWSER: '1'
-        run: cd vanedb-wasm && wasm-pack test --headless --chrome --locked
+        # Optimised, because ChromeDriver gives up on a page that is busy for
+        # 30 s and the 20,000-vector fixture takes about that long unoptimised.
+        # The Node jobs run the same tests with debug assertions on.
+        run: cd vanedb-wasm && wasm-pack test --release --headless --chrome --locked
       - name: Pack JavaScript distributions
         run: |
           wasm-pack build vanedb-wasm --target nodejs --release --locked
