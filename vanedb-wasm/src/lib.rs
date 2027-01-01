@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 use wasm_bindgen::prelude::*;
 
-use vanedb::approx::{ApproxIndex, Filter, SearchParams};
+use vanedb::approx::{ApproxIndex, Filter, FilteredSearch, SearchParams};
 use vanedb::distance::Metric;
 use vanedb::flat::{FlatIndex, SearchResult};
 
@@ -15,6 +15,7 @@ use vanedb::flat::{FlatIndex, SearchResult};
 pub struct WasmSearchResults {
     ids: Vec<u64>,
     distances: Vec<f32>,
+    beam_capped: bool,
 }
 
 #[wasm_bindgen(js_class = SearchResults)]
@@ -36,17 +37,40 @@ impl WasmSearchResults {
     pub fn length(&self) -> usize {
         self.ids.len()
     }
+
+    /// `true` when a filtered graph search returned fewer than `k` hits
+    /// and the filter matches more live ids than were returned.
+    #[wasm_bindgen(getter, js_name = beamCapped)]
+    pub fn beam_capped(&self) -> bool {
+        self.beam_capped
+    }
 }
 
 impl From<Vec<SearchResult>> for WasmSearchResults {
     fn from(results: Vec<SearchResult>) -> Self {
+        Self::from_hits(results, false)
+    }
+}
+
+impl From<FilteredSearch> for WasmSearchResults {
+    fn from(found: FilteredSearch) -> Self {
+        Self::from_hits(found.results, found.beam_capped)
+    }
+}
+
+impl WasmSearchResults {
+    fn from_hits(results: Vec<SearchResult>, beam_capped: bool) -> Self {
         let mut ids = Vec::with_capacity(results.len());
         let mut distances = Vec::with_capacity(results.len());
         for result in results {
             ids.push(result.id);
             distances.push(result.distance);
         }
-        Self { ids, distances }
+        Self {
+            ids,
+            distances,
+            beam_capped,
+        }
     }
 }
 
@@ -839,7 +863,7 @@ impl WasmIndex {
         let _scope = callback_error
             .is_some()
             .then(|| PredicateScope::enter(self));
-        let results = self.inner.search_with(&query, k, &params);
+        let results = self.inner.search_filtered(&query, k, &params);
         if let Some(error) = callback_error
             .as_ref()
             .and_then(|e| e.lock().unwrap().take())

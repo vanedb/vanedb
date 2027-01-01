@@ -239,6 +239,9 @@ binding rejects before it reaches the engine (a wrong type, a `null`, an
 out-of-range number or id) throws an `Error` with a message and no `code`.
 
 `search` returns a `SearchResults` whose `ids` and `distances` share positions.
+`beamCapped` is true when a filtered graph search returned fewer than `k`
+hits and the filter matches more live ids than were returned; raise `efSearch`
+or `maxEfSearch` in that case.
 Copy what you need, then call `free()` on the result and the index to release
 WebAssembly memory.
 
