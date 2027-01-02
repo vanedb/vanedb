@@ -185,6 +185,16 @@ pub fn verify_sha256sums(fixture_path: &Path, sums_path: &Path) -> Result<(), St
     Err(format!("{name} not listed in {}", sums_path.display()))
 }
 
+fn validate_shape(dim: usize, n_docs: usize, has_queries: bool) -> Result<(), String> {
+    if dim == 0 {
+        return Err("--dim must be at least 1".into());
+    }
+    if n_docs == 0 && has_queries {
+        return Err("--n-docs must be at least 1 when the fixture has queries".into());
+    }
+    Ok(())
+}
+
 pub fn write_fixture(
     path: &Path,
     dim: usize,
@@ -193,9 +203,11 @@ pub fn write_fixture(
     queries: &[f32],
 ) -> Result<String, String> {
     let n_docs = ids.len();
+    validate_shape(dim, n_docs, !queries.is_empty())?;
     let n_queries = queries.len() / dim;
-    assert_eq!(vectors.len(), n_docs * dim);
-    assert_eq!(queries.len(), n_queries * dim);
+    if n_docs.checked_mul(dim) != Some(vectors.len()) || queries.len() != n_queries * dim {
+        return Err("fixture vectors or queries do not match the declared shape".into());
+    }
 
     let mut bytes = Vec::new();
     bytes.extend_from_slice(FIXTURE_MAGIC);
@@ -227,6 +239,7 @@ pub fn write_smoke_fixture(
     n_queries: usize,
     dim: usize,
 ) -> Result<String, String> {
+    validate_shape(dim, n_docs, n_queries > 0)?;
     let mut vectors = vec![0f32; n_docs * dim];
     let mut queries = vec![0f32; n_queries * dim];
     let ids: Vec<u64> = (0..n_docs as u64).collect();
@@ -280,6 +293,7 @@ fn parse_fixture(bytes: &[u8]) -> Result<ParsedFixture, String> {
     let dim = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
     let n_docs = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
     let n_queries = u32::from_le_bytes(bytes[16..20].try_into().unwrap()) as usize;
+    validate_shape(dim, n_docs, n_queries > 0)?;
     let _metric_hint = u32::from_le_bytes(bytes[20..24].try_into().unwrap());
     let _reserved = u32::from_le_bytes(bytes[24..28].try_into().unwrap());
 
@@ -388,6 +402,18 @@ mod tests {
         assert_eq!(loaded.n_docs(), 32);
         assert_eq!(loaded.n_queries(), 4);
         assert_eq!(loaded.sha256, sha);
+    }
+
+    #[test]
+    fn invalid_fixture_shapes_return_errors_without_truncating_the_file() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("smoke.vnef");
+        let sha = write_smoke_fixture(&path, 1, 1, 2).unwrap();
+        assert!(write_fixture(&path, 0, &[], &[], &[]).is_err());
+        assert!(write_fixture(&path, 2, &[], &[], &[0.0; 2]).is_err());
+        assert!(write_fixture(&path, 2, &[0.0], &[1], &[]).is_err());
+        assert!(write_fixture(&path, 2, &[0.0; 2], &[1], &[0.0]).is_err());
+        assert_eq!(load_fixture(&path).unwrap().sha256, sha);
     }
 
     #[test]

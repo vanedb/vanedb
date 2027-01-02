@@ -98,6 +98,17 @@ pub struct ParamsOut {
 }
 
 pub fn run_comparison(fixture: &Fixture, cfg: &RunConfig) -> Result<ComparisonReport, String> {
+    if cfg.rounds == 0 {
+        return Err("--rounds must be at least 1".into());
+    }
+    // Empty ground truth would give every engine perfect recall.
+    if cfg.k == 0 {
+        return Err("--k must be > 0".into());
+    }
+    if fixture.n_docs() == 0 {
+        return Err("fixture has no documents".into());
+    }
+    cfg.params.validate()?;
     let n_queries = cfg
         .max_queries
         .unwrap_or(fixture.n_queries())
