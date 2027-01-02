@@ -41,6 +41,16 @@ pub struct BuildParams {
     pub seed: u64,
 }
 
+impl BuildParams {
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        // hnswlib computes 1 / log(M) and can crash when adding a point.
+        if self.m < 2 {
+            return Err("--m must be >= 2".into());
+        }
+        Ok(())
+    }
+}
+
 impl Default for BuildParams {
     fn default() -> Self {
         Self {

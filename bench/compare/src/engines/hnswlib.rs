@@ -88,6 +88,8 @@ impl Engine for HnswlibEngine {
         metric: MetricKind,
         params: &BuildParams,
     ) -> Result<BuildStats, String> {
+        // The public adapter can also be called outside run_comparison.
+        params.validate()?;
         if !self.ptr.is_null() {
             unsafe { hnsw_bridge_free(self.ptr) };
             self.ptr = std::ptr::null_mut();
@@ -185,5 +187,23 @@ fn rss_delta(before: Option<u64>, after: Option<u64>) -> Option<u64> {
     match (before, after) {
         (Some(b), Some(a)) if a >= b => Some(a - b),
         (_, after) => after,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direct_build_rejects_invalid_m_even_before_the_first_insert() {
+        let mut engine = HnswlibEngine::new();
+        for m in [0, 1] {
+            let params = BuildParams {
+                m,
+                ..BuildParams::default()
+            };
+            assert!(engine.build(&[], &[], 2, MetricKind::L2, &params).is_err());
+            assert!(engine.ptr.is_null());
+        }
     }
 }
